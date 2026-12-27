@@ -9,6 +9,7 @@ permissions:
 jobs:
   test:
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
@@ -18,7 +19,9 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
-      - run: go test -race ./...
+      - run: go test ./...
+      # The userspace network stack is very slow with -race, so one tunnel test at a time.
+      - run: go test -race -p 1 -parallel 1 ./...
       - if: runner.os == 'Linux'
         run: |
           go build -o bin/ ./cmd/...
