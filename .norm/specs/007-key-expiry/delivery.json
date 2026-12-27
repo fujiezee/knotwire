@@ -1,0 +1,11 @@
+{
+  "status": "accepted",
+  "spec": "007-key-expiry",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet for macOS and Linux; go test for all packages; go test -race for control and TestExpiredDevice",
+    "test/nat.sh on Debian 12, including the new expired access stage",
+    "Real network: a Mac with the previous client was cut off when it expired and was back about 10 seconds after renewal"
+  ],
+  "notes": ["The new client messages have not been installed on the owner's Macs yet."]
+}
