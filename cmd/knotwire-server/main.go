@@ -22,6 +22,7 @@ import (
 	"github.com/fujiezee/knotwire/internal/control"
 	"github.com/fujiezee/knotwire/internal/proto"
 	"github.com/fujiezee/knotwire/internal/stun"
+	"github.com/fujiezee/knotwire/internal/version"
 )
 
 const usage = `Usage: knotwire-server <command> [flags]
@@ -31,6 +32,7 @@ const usage = `Usage: knotwire-server <command> [flags]
   key      Create a one-time join key
   devices  List devices
   remove   Remove a device: knotwire-server remove <name>
+  version  Show the version
 
   renew         Extend or restore access: knotwire-server renew <device> [<days>|never]
   expire-after  How long access lasts after joining or renewal: <days>|never
@@ -64,6 +66,9 @@ func run(cmd string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	dir := fs.String("data", filepath.Join(home, ".knotwire-server"), "data folder")
 	switch cmd {
+	case "version", "--version":
+		fmt.Println(version.String())
+		return nil
 	case "init":
 		network := fs.String("network", "10.77.0.0/16", "private address range")
 		fs.Parse(args)

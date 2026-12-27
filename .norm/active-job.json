@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "007-key-expiry",
-  "featureDirectory": ".norm/specs/007-key-expiry",
-  "branch": "feat/key-expiry",
+  "feature": "008-releases",
+  "featureDirectory": ".norm/specs/008-releases",
+  "branch": "feat/releases",
   "source": "norm-do"
 }
