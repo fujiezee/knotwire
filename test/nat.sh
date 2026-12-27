@@ -135,4 +135,24 @@ kill -0 $download 2>/dev/null || fail "the download ended too early to test swit
 wait $download || fail "download broke"
 cmp "$WORK/got" "$WORK/www/file" || fail "download damaged"
 
+echo "== Access rules"
+rules() { "$BIN/knotwire-server" "$1" --data "$WORK/server" "${@:2}" >/dev/null; }
+from_a() { ip netns exec kw-dev-a curl -sf -m 2 -o "$WORK/got" "http://10.77.0.2:$1/file"; }
+from_b() { ip netns exec kw-dev-b curl -sf -m 2 -o /dev/null http://10.77.0.1/; }
+not() { ! "$@"; }
+head -c 3000000 /dev/urandom >"$WORK/www/file"
+ip netns exec kw-dev-b python3 -m http.server 81 --bind 10.77.0.2 --directory "$WORK/www" >/dev/null 2>&1 &
+ip netns exec kw-dev-a python3 -m http.server 80 --bind 10.77.0.1 --directory "$WORK/www" >/dev/null 2>&1 &
+wait_for 10 "port 81" from_a 81
+wait_for 10 "access both ways" from_b
+rules allow a b tcp/80
+rules restrict on
+wait_for 15 "port 81 to be blocked" not from_a 81
+from_a 80 && cmp "$WORK/got" "$WORK/www/file" || fail "the rule does not let port 80 through"
+$ping_b >/dev/null || fail "ping in the permitted direction"
+if from_b; then fail "the rule works in both directions"; fi
+if ip netns exec kw-dev-b ping -c 1 -W 2 10.77.0.1 >/dev/null; then fail "ping in the other direction"; fi
+rules disallow 1
+wait_for 15 "port 80 to be blocked" not from_a 80
+
 echo "PASS"

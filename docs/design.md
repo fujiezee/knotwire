@@ -1,6 +1,6 @@
 # Design
 
-Milestones M1 and M2 are implemented. Everything after them is a proposal.
+Milestones M1 and M2, and the access rules of M3, are implemented. The rest is a proposal.
 
 ## Principles
 
@@ -51,6 +51,25 @@ The coordination server decides which public keys belong to the network. A compr
 could therefore add a hostile device, although it could not decrypt traffic between existing
 peers. Reducing this risk, for example by having existing devices sign new ones, is an open
 question.
+
+## Access rules
+
+Rules name the device that may open connections, the device it may reach, and the ports. They
+are off until the owner turns restrictions on.
+
+- The server keeps the rules and sends each device only the ones that let others in. Devices
+  without a rule between them are not told about each other.
+- The receiving device enforces them after WireGuard has checked the sender's address, so the
+  relay and the network path do not matter.
+- Answers to connections that a device opened are let through. When a rule is removed,
+  connections that depended on it stop as well. Restarting a client forgets which connections it
+  had opened, so under restrictions those must be opened again.
+- Pings pass between devices that have any rule in that direction.
+- Clients report that they enforce rules. While restrictions are on, one that does not gets no
+  peers, instead of silently accepting everything.
+- With or without restrictions, a device drops packets that are not addressed to itself.
+
+The rules come from the coordination server, so they do not protect against a compromised one.
 
 ## Milestones
 

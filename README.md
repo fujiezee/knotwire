@@ -44,6 +44,17 @@ sudo bin/knotwire uninstall
 
 `knotwire status` lists the devices. `knotwire-server remove <name>` cuts one off.
 
+By default every device can reach every other one. To allow only what you list, on the server:
+
+```bash
+bin/knotwire-server allow laptop nas tcp/22,tcp/445
+bin/knotwire-server allow '*' printer all
+bin/knotwire-server restrict on       # nothing else gets through from now on
+bin/knotwire-server rules             # shows the rules and their numbers
+```
+
+A rule works in one direction; answers get through. Changes take a few seconds.
+
 Devices connect directly when their routers allow it, and through the server otherwise. The log
 of `knotwire up` shows which. The service logs to `/var/log/knotwire.log` on macOS and to
 `journalctl -u knotwire` on Linux. Use `knotwire up --relay-only` to test the relay.

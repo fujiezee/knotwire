@@ -35,10 +35,13 @@ type JoinResponse struct {
 
 type SyncRequest struct {
 	Endpoints []netip.AddrPort `json:"endpoints"`
+	// Filters says that this client enforces access rules.
+	Filters bool `json:"filters"`
 }
 
 type SyncResponse struct {
-	Peers []Peer `json:"peers"`
+	Peers  []Peer `json:"peers"`
+	Access Access `json:"access"`
 }
 
 type Peer struct {

@@ -46,7 +46,7 @@ func TestApplyIgnoresHostilePeers(t *testing.T) {
 		return out
 	}
 	for range 2 { // the second pass must change nothing
-		if err := e.Apply(list); err != nil {
+		if err := e.Apply(proto.SyncResponse{Peers: list}); err != nil {
 			t.Fatal(err)
 		}
 		if got := allowed(); !slices.Equal(got, []string{"10.77.0.2/32"}) {
@@ -54,12 +54,12 @@ func TestApplyIgnoresHostilePeers(t *testing.T) {
 		}
 	}
 	good.Address = netip.MustParseAddr("10.77.0.3")
-	e.Apply([]proto.Peer{good})
-	e.Apply([]proto.Peer{good})
+	e.Apply(proto.SyncResponse{Peers: []proto.Peer{good}})
+	e.Apply(proto.SyncResponse{Peers: []proto.Peer{good}})
 	if got := allowed(); !slices.Equal(got, []string{"10.77.0.3/32"}) {
 		t.Fatalf("after move: %v", got)
 	}
-	e.Apply(nil)
+	e.Apply(proto.SyncResponse{})
 	if got := allowed(); got != nil {
 		t.Fatalf("after removal: %v", got)
 	}

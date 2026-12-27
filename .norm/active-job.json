@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "003-autostart",
-  "featureDirectory": ".norm/specs/003-autostart",
-  "branch": "feat/autostart",
+  "feature": "004-access-rules",
+  "featureDirectory": ".norm/specs/004-access-rules",
+  "branch": "feat/access-rules",
   "source": "norm-do"
 }

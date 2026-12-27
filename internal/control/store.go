@@ -33,6 +33,7 @@ type joinKey struct {
 type Device struct {
 	proto.Peer
 	TokenHash string `json:"token_hash"`
+	Filters   bool   `json:"filters"` // the client enforces access rules
 }
 
 type state struct {
@@ -40,6 +41,9 @@ type state struct {
 	LastAddr netip.Addr   `json:"last_addr"`
 	JoinKeys []joinKey    `json:"join_keys"`
 	Devices  []Device     `json:"devices"`
+
+	Restricted bool   `json:"restricted"`
+	Rules      []Rule `json:"rules,omitempty"`
 }
 
 // Store keeps the state in one file. Every operation locks and rereads it, so the admin
@@ -221,15 +225,15 @@ func (st *state) uniqueName(name string) string {
 	return try
 }
 
-// Sync records where a device can be reached and returns every other device.
-func (s *Store) Sync(token string, endpoints []netip.AddrPort) ([]proto.Peer, error) {
-	return s.peers(token, true, endpoints)
+// Sync records where a device can be reached and returns what it may connect to.
+func (s *Store) Sync(token string, r proto.SyncRequest) (proto.SyncResponse, error) {
+	return s.sync(token, &r)
 }
 
-// Peers returns every other device without recording anything.
-func (s *Store) Peers(token string) ([]proto.Peer, error) { return s.peers(token, false, nil) }
+// Peers returns the same as Sync without recording anything.
+func (s *Store) Peers(token string) (proto.SyncResponse, error) { return s.sync(token, nil) }
 
-func (s *Store) peers(token string, record bool, endpoints []netip.AddrPort) (peers []proto.Peer, err error) {
+func (s *Store) sync(token string, r *proto.SyncRequest) (resp proto.SyncResponse, err error) {
 	h := hash(token)
 	err = s.view(func(st *state) error {
 		i := slices.IndexFunc(st.Devices, func(d Device) bool { return sameHash(d.TokenHash, h) })
@@ -238,21 +242,25 @@ func (s *Store) peers(token string, record bool, endpoints []netip.AddrPort) (pe
 		}
 		d := &st.Devices[i]
 		stale := time.Since(d.LastSeen) > time.Minute
-		if record && (stale || !slices.Equal(d.Endpoints, endpoints)) {
-			d.Endpoints, d.LastSeen = endpoints, time.Now()
+		if r != nil && (stale || d.Filters != r.Filters || !slices.Equal(d.Endpoints, r.Endpoints)) {
+			d.Endpoints, d.Filters, d.LastSeen = r.Endpoints, r.Filters, time.Now()
 			if err := s.save(st); err != nil {
 				return err
 			}
 		}
-		peers = make([]proto.Peer, 0, len(st.Devices)-1)
+		resp.Access = st.access(d)
+		resp.Peers = make([]proto.Peer, 0, len(st.Devices)-1)
+		if st.Restricted && !d.Filters {
+			return nil // it would accept everything, so it gets no peers
+		}
 		for j, o := range st.Devices {
-			if j != i {
-				peers = append(peers, o.Peer)
+			if j != i && st.connected(d.Name, o.Name) {
+				resp.Peers = append(resp.Peers, o.Peer)
 			}
 		}
 		return nil
 	})
-	return peers, err
+	return resp, err
 }
 
 // Authenticate returns the public key of the device that owns token.
@@ -286,6 +294,8 @@ func (s *Store) Remove(name string) error {
 		if len(st.Devices) == n {
 			return ErrNotFound
 		}
+		// A new device could take the same name, and must not inherit the rules.
+		st.Rules = slices.DeleteFunc(st.Rules, func(r Rule) bool { return r.From == name || r.To == name })
 		return nil
 	})
 }

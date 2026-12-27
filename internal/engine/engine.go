@@ -40,6 +40,7 @@ type peer struct {
 type Engine struct {
 	dev     *device.Device
 	net     *transport.Transport
+	filter  *filter
 	network netip.Prefix
 	self    netip.Addr
 	port    uint16
@@ -59,8 +60,9 @@ func New(t tun.Device, privateKey string, port uint16, network netip.Prefix, sel
 		return nil, errors.New("invalid private key")
 	}
 	tr := transport.New(key, cfg)
+	f := newFilter(t, self)
 	e := &Engine{
-		dev: device.NewDevice(t, tr, device.NewLogger(device.LogLevelError, "wireguard: ")),
+		filter: f, dev: device.NewDevice(f, tr, device.NewLogger(device.LogLevelError, "wireguard: ")),
 		net: tr, network: network, self: self, peers: map[transport.Key]*peer{},
 	}
 	// The transport chooses paths, so WireGuard must not replace a peer's endpoint itself.
@@ -128,11 +130,12 @@ func (e *Engine) each(f func(key, field, value string)) error {
 
 // Apply makes the tunnel's peers match the server's list. The server is not trusted with
 // routing: each peer gets exactly one address, inside the network.
-func (e *Engine) Apply(list []proto.Peer) error {
+func (e *Engine) Apply(r proto.SyncResponse) error {
+	e.filter.set(r.Access)
 	want := map[transport.Key]proto.Peer{}
 	addrs := map[transport.Key][]netip.AddrPort{}
 	used := map[netip.Addr]bool{e.self: true}
-	for _, p := range list {
+	for _, p := range r.Peers {
 		raw, err := proto.ParsePublicKey(p.PublicKey)
 		if err != nil || used[p.Address] || !e.network.Contains(p.Address) || addrs[transport.Key(raw)] != nil {
 			log.Printf("ignoring peer %q: invalid key or address", p.Name)
