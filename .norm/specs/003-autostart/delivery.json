@@ -1,0 +1,11 @@
+{
+  "status": "accepted",
+  "spec": "003-autostart",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet for macOS and Linux; go test -race for the service package",
+    "test/service.sh on Debian 12: refused before joining, install, restart after kill -9, reinstall, uninstall",
+    "Installed on two Macs: launchd runs the root-owned program, and the devices reach each other"
+  ],
+  "notes": ["Not tried yet: an actual restart of a machine, and test/service.sh on macOS."]
+}

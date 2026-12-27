@@ -7,6 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
+	"net/netip"
 	"os"
 	"os/signal"
 	"regexp"
@@ -19,14 +21,17 @@ import (
 
 	"github.com/fujiezee/knotwire/internal/client"
 	"github.com/fujiezee/knotwire/internal/engine"
+	"github.com/fujiezee/knotwire/internal/service"
 	"github.com/fujiezee/knotwire/internal/transport"
 )
 
 const usage = `Usage: knotwire <command> [flags]
 
-  join     Join a network: knotwire join --server <address> <join key>
-  up       Connect and stay connected (needs root)
-  status   List the devices in the network
+  join       Join a network: knotwire join --server <address> <join key>
+  up         Connect and stay connected (needs root)
+  install    Connect now and at every boot (needs root)
+  uninstall  Stop, and no longer connect at boot (needs root)
+  status     List the devices in the network
 `
 
 func main() {
@@ -67,6 +72,19 @@ func run(ctx context.Context, cmd string, args []string) error {
 			return errors.New("invalid port")
 		}
 		return up(ctx, *path, uint16(*port), *relayOnly)
+	case "install":
+		fs.Parse(args)
+		return install(*path)
+	case "uninstall":
+		fs.Parse(args)
+		if os.Geteuid() != 0 {
+			return errors.New("uninstall needs root; run it with sudo")
+		}
+		if err := service.Uninstall(); err != nil {
+			return err
+		}
+		fmt.Println("Removed. This device is still a member of the network.")
+		return nil
 	case "status":
 		fs.Parse(args)
 		return status(ctx, *path)
@@ -124,6 +142,36 @@ func up(ctx context.Context, path string, port uint16, relayOnly bool) error {
 		err = context.Cause(ctx)
 	}
 	return err
+}
+
+func install(path string) error {
+	s, err := client.Load(path)
+	if err != nil {
+		return err
+	}
+	if os.Geteuid() != 0 {
+		return errors.New("install needs root; run it with sudo")
+	}
+	// Two clients cannot share the network, so the service would never connect.
+	if !service.Installed() {
+		if err := engine.CheckConflict(s.Network); err != nil {
+			return fmt.Errorf("%w; if knotwire up is running, stop it first", err)
+		}
+	}
+	if err := service.Install(path); err != nil {
+		return err
+	}
+	for range 50 {
+		addrs, _ := net.InterfaceAddrs()
+		for _, a := range addrs {
+			if p, err := netip.ParsePrefix(a.String()); err == nil && p.Addr() == s.Address {
+				fmt.Printf("Installed. This device is %s and connects at every boot.\n", s.Address)
+				return nil
+			}
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	return errors.New("installed, but not connected yet; " + service.LogHint)
 }
 
 func status(ctx context.Context, path string) error {

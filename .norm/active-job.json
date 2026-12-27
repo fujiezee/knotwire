@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "002-nat-traversal",
-  "featureDirectory": ".norm/specs/002-nat-traversal",
-  "branch": "feat/m2-nat-traversal",
+  "feature": "003-autostart",
+  "featureDirectory": ".norm/specs/003-autostart",
+  "branch": "feat/autostart",
   "source": "norm-do"
 }
