@@ -1,0 +1,277 @@
+// Package control is the coordination server: it tracks devices, never private keys.
+package control
+
+import (
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"slices"
+	"syscall"
+	"time"
+
+	"github.com/fujiezee/knotwire/internal/proto"
+)
+
+var (
+	ErrBadJoinKey = errors.New("join key is wrong, used or expired")
+	ErrNotFound   = errors.New("device not found")
+	ErrConflict   = errors.New("this device has already joined")
+	ErrFull       = errors.New("no free addresses left in the network")
+)
+
+type joinKey struct {
+	Hash    string    `json:"hash"`
+	Expires time.Time `json:"expires"`
+}
+
+type Device struct {
+	proto.Peer
+	TokenHash string `json:"token_hash"`
+}
+
+type state struct {
+	Network  netip.Prefix `json:"network"`
+	LastAddr netip.Addr   `json:"last_addr"`
+	JoinKeys []joinKey    `json:"join_keys"`
+	Devices  []Device     `json:"devices"`
+}
+
+// Store keeps the state in one file. Every operation locks and rereads it, so the admin
+// commands can run while the server does. Secrets are stored only as hashes.
+type Store struct{ dir string }
+
+// ValidateNetwork accepts private IPv4 ranges only, so a network can never capture
+// internet traffic. Clients apply the same rule to what the server tells them.
+func ValidateNetwork(p netip.Prefix) error {
+	if !p.IsValid() || !p.Addr().Is4() || !p.Addr().IsPrivate() || p != p.Masked() || p.Bits() < 12 || p.Bits() > 29 {
+		return fmt.Errorf("network %s must be a private IPv4 range between /12 and /29", p)
+	}
+	return nil
+}
+
+func Init(dir string, network netip.Prefix) (*Store, error) {
+	if err := ValidateNetwork(network); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	s := &Store{dir}
+	err := s.locked(func() error {
+		if _, err := os.Stat(s.path()); err == nil {
+			return errors.New("a network already exists in this folder")
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return s.save(&state{Network: network, LastAddr: network.Addr()})
+	})
+	return s, err
+}
+
+func Open(dir string) (*Store, error) {
+	s := &Store{dir}
+	return s, s.view(func(*state) error { return nil })
+}
+
+func (s *Store) path() string { return filepath.Join(s.dir, "network.json") }
+
+func (s *Store) locked(f func() error) error {
+	l, err := os.OpenFile(filepath.Join(s.dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer l.Close() // releases the lock
+	if err := syscall.Flock(int(l.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	return f()
+}
+
+func (s *Store) load() (*state, error) {
+	b, err := os.ReadFile(s.path())
+	if err != nil {
+		return nil, err
+	}
+	st := new(state)
+	return st, json.Unmarshal(b, st)
+}
+
+func (s *Store) save(st *state) error {
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFile(s.path(), b)
+}
+
+// WriteFile replaces a private file in one step, so a crash cannot leave half of it.
+func WriteFile(path string, b []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // created with mode 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(b)
+	err = errors.Join(err, f.Sync(), f.Close())
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+func (s *Store) view(f func(*state) error) error {
+	return s.locked(func() error {
+		st, err := s.load()
+		if err != nil {
+			return err
+		}
+		return f(st)
+	})
+}
+
+func (s *Store) update(f func(*state) error) error {
+	return s.view(func(st *state) error {
+		if err := f(st); err != nil {
+			return err
+		}
+		return s.save(st)
+	})
+}
+
+func hash(secret string) string {
+	h := sha256.Sum256([]byte(secret))
+	return base64.RawURLEncoding.EncodeToString(h[:])
+}
+
+func sameHash(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }
+
+// AddJoinKey creates a one-time secret that is valid until now+ttl.
+func (s *Store) AddJoinKey(ttl time.Duration) (string, error) {
+	if ttl <= 0 {
+		return "", errors.New("the lifetime must be positive")
+	}
+	secret := proto.NewSecret()
+	now := time.Now()
+	return secret, s.update(func(st *state) error {
+		st.JoinKeys = slices.DeleteFunc(st.JoinKeys, func(k joinKey) bool { return !now.Before(k.Expires) })
+		st.JoinKeys = append(st.JoinKeys, joinKey{hash(secret), now.Add(ttl)})
+		return nil
+	})
+}
+
+func (s *Store) Join(r proto.JoinRequest) (resp proto.JoinResponse, err error) {
+	err = s.update(func(st *state) error {
+		h, now := hash(r.Secret), time.Now()
+		i := slices.IndexFunc(st.JoinKeys, func(k joinKey) bool { return sameHash(k.Hash, h) && now.Before(k.Expires) })
+		if i < 0 {
+			return ErrBadJoinKey
+		}
+		if slices.ContainsFunc(st.Devices, func(d Device) bool { return d.PublicKey == r.PublicKey }) {
+			return ErrConflict
+		}
+		addr, err := st.nextAddr()
+		if err != nil {
+			return err
+		}
+		st.JoinKeys = slices.Delete(st.JoinKeys, i, i+1)
+		st.LastAddr = addr
+		token := proto.NewSecret()
+		st.Devices = append(st.Devices, Device{
+			Peer:      proto.Peer{Name: st.uniqueName(r.Name), PublicKey: r.PublicKey, Address: addr, LastSeen: now},
+			TokenHash: hash(token),
+		})
+		resp = proto.JoinResponse{Token: token, Address: addr, Network: st.Network}
+		return nil
+	})
+	return resp, err
+}
+
+// nextAddr continues after the last address given out, so a removed device's address is not
+// handed to a new one until the range wraps around.
+func (st *state) nextAddr() (netip.Addr, error) {
+	used := map[netip.Addr]bool{st.Network.Addr(): true}
+	for _, d := range st.Devices {
+		used[d.Address] = true
+	}
+	a := st.LastAddr
+	for range 1 << (32 - st.Network.Bits()) {
+		a = a.Next()
+		if !st.Network.Contains(a) {
+			a = st.Network.Addr()
+		}
+		// Skip the broadcast address: the one whose successor leaves the range.
+		if !used[a] && st.Network.Contains(a.Next()) {
+			return a, nil
+		}
+	}
+	return netip.Addr{}, ErrFull
+}
+
+func (st *state) uniqueName(name string) string {
+	try := name
+	for n := 2; slices.ContainsFunc(st.Devices, func(d Device) bool { return d.Name == try }); n++ {
+		try = fmt.Sprintf("%s-%d", name, n)
+	}
+	return try
+}
+
+// Sync records where a device can be reached and returns every other device.
+func (s *Store) Sync(token string, endpoints []netip.AddrPort) ([]proto.Peer, error) {
+	return s.peers(token, true, endpoints)
+}
+
+// Peers returns every other device without recording anything.
+func (s *Store) Peers(token string) ([]proto.Peer, error) { return s.peers(token, false, nil) }
+
+func (s *Store) peers(token string, record bool, endpoints []netip.AddrPort) (peers []proto.Peer, err error) {
+	h := hash(token)
+	err = s.view(func(st *state) error {
+		i := slices.IndexFunc(st.Devices, func(d Device) bool { return sameHash(d.TokenHash, h) })
+		if i < 0 {
+			return ErrNotFound
+		}
+		d := &st.Devices[i]
+		stale := time.Since(d.LastSeen) > time.Minute
+		if record && (stale || !slices.Equal(d.Endpoints, endpoints)) {
+			d.Endpoints, d.LastSeen = endpoints, time.Now()
+			if err := s.save(st); err != nil {
+				return err
+			}
+		}
+		peers = make([]proto.Peer, 0, len(st.Devices)-1)
+		for j, o := range st.Devices {
+			if j != i {
+				peers = append(peers, o.Peer)
+			}
+		}
+		return nil
+	})
+	return peers, err
+}
+
+func (s *Store) Devices() (out []proto.Peer, err error) {
+	err = s.view(func(st *state) error {
+		for _, d := range st.Devices {
+			out = append(out, d.Peer)
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *Store) Remove(name string) error {
+	return s.update(func(st *state) error {
+		n := len(st.Devices)
+		st.Devices = slices.DeleteFunc(st.Devices, func(d Device) bool { return d.Name == name })
+		if len(st.Devices) == n {
+			return ErrNotFound
+		}
+		return nil
+	})
+}

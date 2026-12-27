@@ -1,0 +1,153 @@
+// Command knotwire-server coordinates the devices of one Knotwire network.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"text/tabwriter"
+	"time"
+
+	"github.com/fujiezee/knotwire/internal/control"
+	"github.com/fujiezee/knotwire/internal/proto"
+)
+
+const usage = `Usage: knotwire-server <command> [flags]
+
+  init     Create a network
+  serve    Run the server
+  key      Create a one-time join key
+  devices  List devices
+  remove   Remove a device: knotwire-server remove <name>
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err := run(os.Args[1], os.Args[2:]); err != nil {
+		fmt.Fprintln(os.Stderr, "knotwire-server:", err)
+		os.Exit(1)
+	}
+}
+
+func run(cmd string, args []string) error {
+	home, _ := os.UserHomeDir()
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	dir := fs.String("data", filepath.Join(home, ".knotwire-server"), "data folder")
+	switch cmd {
+	case "init":
+		network := fs.String("network", "10.77.0.0/16", "private address range")
+		fs.Parse(args)
+		p, err := netip.ParsePrefix(*network)
+		if err != nil {
+			return err
+		}
+		if _, err := control.Init(*dir, p); err != nil {
+			return err
+		}
+		if _, _, err := control.Certificate(*dir); err != nil {
+			return err
+		}
+		fmt.Printf("Created network %s in %s\n", p, *dir)
+		return nil
+	case "serve":
+		listen := fs.String("listen", ":8440", "address to listen on")
+		fs.Parse(args)
+		return serve(*dir, *listen)
+	case "key":
+		ttl := fs.Duration("ttl", time.Hour, "how long the key is valid")
+		fs.Parse(args)
+		s, err := open(*dir)
+		if err != nil {
+			return err
+		}
+		_, fp, err := control.Certificate(*dir)
+		if err != nil {
+			return err
+		}
+		secret, err := s.AddJoinKey(*ttl)
+		if err != nil {
+			return err
+		}
+		key, err := proto.EncodeJoinKey(secret, fp)
+		if err == nil {
+			fmt.Println(key)
+		}
+		return err
+	case "devices":
+		fs.Parse(args)
+		s, err := open(*dir)
+		if err != nil {
+			return err
+		}
+		devices, err := s.Devices()
+		if err != nil {
+			return err
+		}
+		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tADDRESS\tLAST SEEN")
+		for _, d := range devices {
+			fmt.Fprintf(w, "%s\t%s\t%s\n", d.Name, d.Address, d.LastSeen.Local().Format(time.DateTime))
+		}
+		return w.Flush()
+	case "remove":
+		fs.Parse(args)
+		if fs.NArg() != 1 {
+			return errors.New("give the name of one device")
+		}
+		s, err := open(*dir)
+		if err != nil {
+			return err
+		}
+		return s.Remove(fs.Arg(0))
+	}
+	return fmt.Errorf("unknown command %q", cmd)
+}
+
+func open(dir string) (*control.Store, error) {
+	s, err := control.Open(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("no network in %s; run knotwire-server init first", dir)
+	}
+	return s, err
+}
+
+func serve(dir, listen string) error {
+	s, err := open(dir)
+	if err != nil {
+		return err
+	}
+	cert, _, err := control.Certificate(dir)
+	if err != nil {
+		return err
+	}
+	l, err := net.Listen("tcp", listen)
+	if err != nil {
+		return err
+	}
+	srv := control.NewHTTPServer(s, cert)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	go func() {
+		<-ctx.Done()
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		srv.Shutdown(c)
+	}()
+	log.Printf("listening on %s", l.Addr())
+	if err := srv.ServeTLS(l, "", ""); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
