@@ -35,10 +35,18 @@ bin/knotwire join --server 192.168.1.4:8440 <join key>
 sudo bin/knotwire up
 ```
 
+`up` runs until you stop it. To connect in the background and at every boot instead:
+
+```bash
+sudo bin/knotwire install    # run it again after an update
+sudo bin/knotwire uninstall
+```
+
 `knotwire status` lists the devices. `knotwire-server remove <name>` cuts one off.
 
 Devices connect directly when their routers allow it, and through the server otherwise. The log
-of `knotwire up` shows which. Use `knotwire up --relay-only` to test the relay.
+of `knotwire up` shows which. The service logs to `/var/log/knotwire.log` on macOS and to
+`journalctl -u knotwire` on Linux. Use `knotwire up --relay-only` to test the relay.
 
 To connect devices on different networks, run the server on a machine with a public address and
 open port 8440 for both TCP and UDP. Devices use UDP port 47810 and need no open ports.

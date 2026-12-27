@@ -23,3 +23,6 @@ jobs:
         run: |
           go build -o bin/ ./cmd/...
           sudo test/nat.sh bin
+      - run: |
+          go build -o bin/ ./cmd/...
+          test/service.sh bin
