@@ -1,0 +1,15 @@
+{
+  "status": "accepted",
+  "spec": "008-releases",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet for macOS and Linux; go test for all packages",
+    "test/release.sh on macOS: four archives, versions, checksums, a changed archive is refused",
+    "Debian 12: the linux/amd64 archive unpacked and installed as in the README, then test/nat.sh and test/service.sh with its programs",
+    "actionlint on both workflows"
+  ],
+  "notes": [
+    "The release workflow, including its check that the tag is on main, has not run yet. It first runs with the first version tag.",
+    "The linux/arm64 programs were built but not run."
+  ]
+}

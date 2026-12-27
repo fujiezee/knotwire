@@ -14,7 +14,7 @@ export GO111MODULE=on CGO_ENABLED=0 COPYFILE_DISABLE=1
 platforms="darwin/amd64 darwin/arm64 linux/amd64 linux/arm64"
 
 # Files must not belong to the account that built them when root unpacks the archive.
-if tar --version | grep -q GNU; then owner=(--owner=0 --group=0 --numeric-owner); else owner=(--uid 0 --gid 0 --numeric-owner); fi
+if tar --version | grep -q GNU; then owner=(--owner=0 --group=0 --numeric-owner); else owner=(--uid 0 --gid 0 --numeric-owner --no-xattrs); fi
 
 goroot=$(go env GOROOT)
 {
