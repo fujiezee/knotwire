@@ -91,7 +91,7 @@ func TestAddresses(t *testing.T) {
 	if r, err := join(t, s, "again", 9); err != nil || r.Address != first.Address {
 		t.Fatalf("got %v, %v", r.Address, err)
 	}
-	devices, _ := s.Devices()
+	devices, _ := s.Status()
 	names := map[string]bool{}
 	for _, d := range devices {
 		if names[d.Name] || d.Address.String() == "10.77.0.0" || d.Address.String() == "10.77.0.7" {

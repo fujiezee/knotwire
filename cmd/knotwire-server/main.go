@@ -32,6 +32,10 @@ const usage = `Usage: knotwire-server <command> [flags]
   devices  List devices
   remove   Remove a device: knotwire-server remove <name>
 
+  renew         Extend or restore access: knotwire-server renew <device> [<days>|never]
+  expire-after  How long access lasts after joining or renewal: <days>|never
+  expire-idle   End access of devices that have not connected for: <days>|never
+
   rules     List access rules
   allow     Add a rule: knotwire-server allow <from> <to> <ports>
             Devices are names or '*'. <to> can also be a network such as 192.168.5.0/24.
@@ -105,16 +109,17 @@ func run(cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		devices, err := s.Devices()
+		return printDevices(s)
+	case "renew", "expire-after", "expire-idle":
+		fs.Parse(args)
+		s, err := open(*dir)
 		if err != nil {
 			return err
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-		fmt.Fprintln(w, "NAME\tADDRESS\tLAST SEEN")
-		for _, d := range devices {
-			fmt.Fprintf(w, "%s\t%s\t%s\n", d.Name, d.Address, d.LastSeen.Local().Format(time.DateTime))
+		if err := changeExpiry(s, cmd, fs.Args()); err != nil {
+			return err
 		}
-		return w.Flush()
+		return printDevices(s)
 	case "remove":
 		fs.Parse(args)
 		if fs.NArg() != 1 {
@@ -157,6 +162,79 @@ func run(cmd string, args []string) error {
 		return printRules(s)
 	}
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+const maxDays = 3650
+
+// parseDays returns 0 for never.
+func parseDays(s string) (time.Duration, error) {
+	if s == "never" {
+		return 0, nil
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil || n < 1 || n > maxDays {
+		return 0, fmt.Errorf("give a number of days from 1 to %d, or never", maxDays)
+	}
+	return time.Duration(n) * 24 * time.Hour, nil
+}
+
+func formatDays(d time.Duration, unset string) string {
+	if d == 0 {
+		return unset
+	}
+	return fmt.Sprintf("%d days", d/(24*time.Hour))
+}
+
+func changeExpiry(s *control.Store, cmd string, args []string) error {
+	if cmd == "renew" && len(args) == 1 {
+		return s.Renew(args[0], 0, false)
+	}
+	if cmd == "renew" && len(args) != 2 || cmd != "renew" && len(args) != 1 {
+		return errWrongArguments
+	}
+	d, err := parseDays(args[len(args)-1])
+	if err != nil {
+		return err
+	}
+	switch cmd {
+	case "renew":
+		return s.Renew(args[0], d, d == 0)
+	case "expire-after":
+		return s.SetPolicy(func(p *control.Policy) { p.Life = d })
+	default:
+		return s.SetPolicy(func(p *control.Policy) { p.Idle = d })
+	}
+}
+
+func printDevices(s *control.Store) error {
+	devices, err := s.Status()
+	if err != nil {
+		return err
+	}
+	p, err := s.Policy()
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "NAME\tADDRESS\tLAST SEEN\tACCESS")
+	for _, d := range devices {
+		access := "no end date"
+		switch {
+		case d.Expired:
+			access = "expired"
+		case d.NoExpiry:
+			access = "never expires"
+		case !d.Ends.IsZero():
+			access = "until " + d.Ends.Local().Format(time.DateOnly)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", d.Name, d.Address, d.LastSeen.Local().Format(time.DateTime), access)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	fmt.Printf("Access after joining or renewal: %s. Without connecting: %s.\n",
+		formatDays(p.Life, "no end date"), formatDays(p.Idle, "no limit"))
+	return nil
 }
 
 var errWrongArguments = errors.New("wrong arguments; run knotwire-server without arguments for help")

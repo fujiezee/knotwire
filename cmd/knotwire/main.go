@@ -298,7 +298,13 @@ func status(ctx context.Context, path string) error {
 		}
 		fmt.Fprintf(w, "%s\t%s\t%s\n", p.Name, p.Address, seen)
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if !r.Expires.IsZero() {
+		fmt.Printf("Access of this device ends on %s.\n", r.Expires.Local().Format(time.DateOnly))
+	}
+	return nil
 }
 
 var notName = regexp.MustCompile(`[^a-z0-9]+`)
