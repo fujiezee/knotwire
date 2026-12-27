@@ -2,8 +2,8 @@
 
 A self-hosted private network for your own devices, built on WireGuard.
 
-> **Status: early development.** Devices can connect across networks. There is no release and
-> no security review yet, so do not rely on it to protect a network.
+> **Status: early development.** Devices can connect across networks. There is no
+> security review yet, so do not rely on it to protect a network.
 
 ## Goals
 
@@ -12,34 +12,48 @@ A self-hosted private network for your own devices, built on WireGuard.
 - Run the whole system yourself: coordination server, relay and clients.
 - Keep private keys on the device that created them.
 
-## Try it
+## Install
 
-You need Go 1.25 or later, and macOS or Linux.
+On macOS or Linux, on each device and on the server:
 
 ```bash
-go build -o bin/ ./cmd/...
+name=knotwire_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+url=https://github.com/fujiezee/knotwire/releases/latest/download
+curl -fLO "$url/$name.tar.gz" && curl -fLO "$url/SHA256SUMS"
+grep "$name" SHA256SUMS | shasum -a 256 -c    # must say OK; on Linux also: sha256sum -c
+tar -xzf "$name.tar.gz"
+sudo mkdir -p /usr/local/bin
+sudo install -m 755 "$name/knotwire" "$name/knotwire-server" /usr/local/bin/
 ```
+
+The programs are not signed by Apple, so macOS blocks them if you download them with a browser. Use
+`curl` as above. To check that an archive was built from this repository, run
+`gh attestation verify "$name.tar.gz" -R fujiezee/knotwire`.
+
+To build from source instead, use Go 1.25 or later: `go build -o bin/ ./cmd/...`
+
+## Use
 
 On the machine that coordinates the network:
 
 ```bash
-bin/knotwire-server init
-bin/knotwire-server serve
-bin/knotwire-server key      # in another terminal; prints a one-time join key
+knotwire-server init
+knotwire-server serve
+knotwire-server key      # in another terminal; prints a one-time join key
 ```
 
 On each device, with its own join key:
 
 ```bash
-bin/knotwire join --server 192.168.1.4:8440 <join key>
-sudo bin/knotwire up
+knotwire join --server 192.168.1.4:8440 <join key>
+sudo knotwire up
 ```
 
 `up` runs until you stop it. To connect in the background and at every boot instead:
 
 ```bash
-sudo bin/knotwire install    # run it again after an update
-sudo bin/knotwire uninstall
+sudo knotwire install    # run it again after an update
+sudo knotwire uninstall
 ```
 
 Devices reach each other by name, for example `ssh nas` or `ssh nas.knotwire.internal`. The client
@@ -52,9 +66,9 @@ A device loses access 180 days after joining, or when it has not connected for 9
 restores it on the server:
 
 ```bash
-bin/knotwire-server devices          # shows when access ends
-bin/knotwire-server renew laptop     # for another 180 days
-bin/knotwire-server renew nas never  # for devices that must not drop out
+knotwire-server devices          # shows when access ends
+knotwire-server renew laptop     # for another 180 days
+knotwire-server renew nas never  # for devices that must not drop out
 ```
 
 `expire-after` and `expire-idle` change these limits. Networks created before this feature have no
@@ -63,10 +77,10 @@ limits until you set them. If a device is lost, remove it at once instead of wai
 By default every device can reach every other one. To allow only what you list, on the server:
 
 ```bash
-bin/knotwire-server allow laptop nas tcp/22,tcp/445
-bin/knotwire-server allow '*' printer all
-bin/knotwire-server restrict on       # nothing else gets through from now on
-bin/knotwire-server rules             # shows the rules and their numbers
+knotwire-server allow laptop nas tcp/22,tcp/445
+knotwire-server allow '*' printer all
+knotwire-server restrict on       # nothing else gets through from now on
+knotwire-server rules             # shows the rules and their numbers
 ```
 
 A rule works in one direction; answers get through. Changes take a few seconds.
@@ -75,9 +89,9 @@ One device can give the others access to the local network it is on. Machines th
 changes:
 
 ```bash
-bin/knotwire offer 192.168.5.0/24                          # on the device in that network
-bin/knotwire-server approve office-mac 192.168.5.0/24      # on the server
-bin/knotwire accept-routes on                              # on each device that needs it
+knotwire offer 192.168.5.0/24                          # on the device in that network
+knotwire-server approve office-mac 192.168.5.0/24      # on the server
+knotwire accept-routes on                              # on each device that needs it
 ```
 
 If the device file belongs to root, use `sudo` for `offer` and `accept-routes`. This carries TCP

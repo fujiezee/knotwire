@@ -26,6 +26,7 @@ import (
 	"github.com/fujiezee/knotwire/internal/proto"
 	"github.com/fujiezee/knotwire/internal/service"
 	"github.com/fujiezee/knotwire/internal/transport"
+	"github.com/fujiezee/knotwire/internal/version"
 )
 
 const usage = `Usage: knotwire <command> [flags]
@@ -35,6 +36,7 @@ const usage = `Usage: knotwire <command> [flags]
   install    Connect now and at every boot (needs root)
   uninstall  Stop, and no longer connect at boot (needs root)
   status     List the devices in the network
+  version    Show the version
 
   names          Use device names, as in ssh <name>: knotwire names on|off
   routes         List networks behind other devices
@@ -60,6 +62,9 @@ func run(ctx context.Context, cmd string, args []string) error {
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	path := fs.String("state", client.DefaultPath(), "device file")
 	switch cmd {
+	case "version", "--version":
+		fmt.Println(version.String())
+		return nil
 	case "join":
 		server := fs.String("server", "", "server address, for example 192.168.1.4:8440")
 		name := fs.String("name", hostname(), "device name")

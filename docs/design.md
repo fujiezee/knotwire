@@ -118,6 +118,13 @@ A device does not accept a route that
 It also stops using peer addresses inside an accepted network as direct paths, because the tunnel
 would then run through itself.
 
+## Releases
+
+A tag such as `v0.1.0` on `main` starts the release workflow. It runs the tests, builds the archives
+with `scripts/release.sh`, tests the Linux programs from the archive, and creates a draft release
+with checksums and build provenance. The owner reviews and publishes the draft. Only the job that
+creates the draft can write to the repository, and it runs no project code.
+
 ## Milestones
 
 | Milestone | Result |
