@@ -103,6 +103,10 @@ func Handler(s *Store) http.Handler {
 			http.Error(w, "too many endpoints", http.StatusBadRequest)
 			return
 		}
+		if len(req.Offers) > proto.MaxRoutes {
+			http.Error(w, "too many networks offered", http.StatusBadRequest)
+			return
+		}
 		resp, err := s.Sync(bearer(r), req)
 		reply(w, resp, err)
 	})

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
 	"net/netip"
 	"slices"
 	"strconv"
@@ -18,6 +19,7 @@ import (
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/fujiezee/knotwire/internal/forward"
 	"github.com/fujiezee/knotwire/internal/proto"
 	"github.com/fujiezee/knotwire/internal/transport"
 )
@@ -37,7 +39,33 @@ type peer struct {
 	state   string
 }
 
+// Options connect the engine to its surroundings.
+type Options struct {
+	Transport transport.Config
+	// Route adds or removes a system route into the tunnel. Nil leaves the system alone.
+	Route func(p netip.Prefix, add bool) error
+	// ServerAddr is the address the coordination server was last reached at.
+	ServerAddr func() netip.Addr
+	// Dial opens forwarded connections. Nil uses the system.
+	Dial forward.Dial
+	// Local lists the networks this device is on. Nil uses LocalPrefixes.
+	Local func() []netip.Prefix
+}
+
+func (o Options) local() []netip.Prefix {
+	if o.Local != nil {
+		return o.Local()
+	}
+	return LocalPrefixes()
+}
+
 type Engine struct {
+	opts   Options
+	routes map[netip.Prefix]transport.Key // networks behind peers
+	system map[netip.Prefix]bool          // wanted system routes, and whether they were added
+
+	lastRetry time.Time
+
 	dev     *device.Device
 	net     *transport.Transport
 	filter  *filter
@@ -48,7 +76,7 @@ type Engine struct {
 }
 
 // New starts a tunnel on t. Port 0 picks a free one. The engine owns t from here on.
-func New(t tun.Device, privateKey string, port uint16, network netip.Prefix, self netip.Addr, cfg transport.Config) (*Engine, error) {
+func New(t tun.Device, privateKey string, port uint16, network netip.Prefix, self netip.Addr, opts Options) (*Engine, error) {
 	raw, err := base64.StdEncoding.DecodeString(privateKey)
 	if err != nil {
 		t.Close()
@@ -59,9 +87,10 @@ func New(t tun.Device, privateKey string, port uint16, network netip.Prefix, sel
 		t.Close()
 		return nil, errors.New("invalid private key")
 	}
-	tr := transport.New(key, cfg)
-	f := newFilter(t, self)
+	tr := transport.New(key, opts.Transport)
+	f := newFilter(t, self, opts.Dial)
 	e := &Engine{
+		opts: opts, system: map[netip.Prefix]bool{},
 		filter: f, dev: device.NewDevice(f, tr, device.NewLogger(device.LogLevelError, "wireguard: ")),
 		net: tr, network: network, self: self, peers: map[transport.Key]*peer{},
 	}
@@ -129,9 +158,12 @@ func (e *Engine) each(f func(key, field, value string)) error {
 }
 
 // Apply makes the tunnel's peers match the server's list. The server is not trusted with
-// routing: each peer gets exactly one address, inside the network.
-func (e *Engine) Apply(r proto.SyncResponse) error {
-	e.filter.set(r.Access)
+// routing: each peer gets one address inside the network, and private networks only if this
+// device accepts routes.
+func (e *Engine) Apply(r proto.SyncResponse, s Settings) error {
+	if err := e.filter.set(r.Access, e.forwarded(r.Routes, s)); err != nil {
+		return err
+	}
 	want := map[transport.Key]proto.Peer{}
 	addrs := map[transport.Key][]netip.AddrPort{}
 	used := map[netip.Addr]bool{e.self: true}
@@ -146,6 +178,11 @@ func (e *Engine) Apply(r proto.SyncResponse) error {
 		addrs[transport.Key(raw)] = usable(p.Endpoints, e.network)
 	}
 
+	routes := e.accepted(want, s)
+	e.dropRoutes(routes)
+	// Peers must not be contacted at addresses that lead back into the tunnel.
+	e.net.SetAvoid(slices.Collect(maps.Keys(routes)))
+
 	var cfg strings.Builder
 	// Removals go first, so an address can move from one key to another.
 	for key, old := range e.peers {
@@ -158,11 +195,14 @@ func (e *Engine) Apply(r proto.SyncResponse) error {
 	for key, n := range want {
 		if p := e.peers[key]; p != nil {
 			p.name = n.Name
+			if allowed := allowedIPs(n.Address, key, routes); allowed != allowedIPs(n.Address, key, e.routes) {
+				fmt.Fprintf(&cfg, "public_key=%x\nupdate_only=true\n%s", key[:], allowed)
+			}
 			continue
 		}
 		e.peers[key] = &peer{name: n.Name, address: n.Address}
-		fmt.Fprintf(&cfg, "public_key=%x\nendpoint=%x\nreplace_allowed_ips=true\nallowed_ip=%s/32\npersistent_keepalive_interval=%d\n",
-			key[:], key[:], n.Address, keepalive)
+		fmt.Fprintf(&cfg, "public_key=%x\nendpoint=%x\npersistent_keepalive_interval=%d\n%s",
+			key[:], key[:], keepalive, allowedIPs(n.Address, key, routes))
 	}
 	// Tell the transport first: WireGuard sends to new peers at once.
 	if err := e.net.SetPeers(addrs); err != nil {
@@ -173,6 +213,8 @@ func (e *Engine) Apply(r proto.SyncResponse) error {
 			return err
 		}
 	}
+	e.routes = routes
+	e.addRoutes(routes)
 	return e.report()
 }
 

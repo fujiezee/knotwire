@@ -37,11 +37,15 @@ type SyncRequest struct {
 	Endpoints []netip.AddrPort `json:"endpoints"`
 	// Filters says that this client enforces access rules.
 	Filters bool `json:"filters"`
+	// Offers are the networks this device can forward to.
+	Offers []netip.Prefix `json:"offers,omitempty"`
 }
 
 type SyncResponse struct {
 	Peers  []Peer `json:"peers"`
 	Access Access `json:"access"`
+	// Routes are the receiver's own offers that the owner approved.
+	Routes []netip.Prefix `json:"routes,omitempty"`
 }
 
 type Peer struct {
@@ -50,6 +54,8 @@ type Peer struct {
 	Address   netip.Addr       `json:"address"`
 	Endpoints []netip.AddrPort `json:"endpoints"`
 	LastSeen  time.Time        `json:"last_seen"`
+	// Routes are the networks behind this peer.
+	Routes []netip.Prefix `json:"routes,omitempty"`
 }
 
 // NewSecret returns 256 random bits as text.

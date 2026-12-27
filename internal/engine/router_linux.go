@@ -12,3 +12,12 @@ func Configure(name string, addr netip.Addr, network netip.Prefix) error {
 		[]string{"ip", "link", "set", "dev", name, "up"},
 	)
 }
+
+// Route adds or removes the route to a network behind a peer.
+func Route(name string, p netip.Prefix, add bool) error {
+	verb := "del"
+	if add {
+		verb = "add"
+	}
+	return runAll([]string{"ip", "route", verb, p.String(), "dev", name})
+}

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "004-access-rules",
-  "featureDirectory": ".norm/specs/004-access-rules",
-  "branch": "feat/access-rules",
+  "feature": "005-subnet-routes",
+  "featureDirectory": ".norm/specs/005-subnet-routes",
+  "branch": "feat/subnet-routes",
   "source": "norm-do"
 }

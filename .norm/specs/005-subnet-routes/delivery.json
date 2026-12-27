@@ -1,0 +1,14 @@
+{
+  "status": "accepted",
+  "spec": "005-subnet-routes",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet for macOS and Linux; go test -race for all packages (client tests run one by one)",
+    "TestSubnetRoute: offer, approval and acceptance are each required; rules per address and port; revocation ends open connections",
+    "test/nat.sh on Debian 12: 20 MB download, fragmented UDP and rules for a machine without Knotwire and without a route back"
+  ],
+  "notes": [
+    "The commands that add and remove system routes on macOS have not been exercised yet.",
+    "Not tried yet with a real office network."
+  ]
+}

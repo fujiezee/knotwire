@@ -96,6 +96,7 @@ type Transport struct {
 	public    map[bool]netip.AddrPort // by "is IPv6"
 	stunID    map[stun.TxID]bool
 	relayOnly bool
+	avoid     []netip.Prefix
 }
 
 type relayPacket struct {
@@ -202,7 +203,28 @@ func (t *Transport) SetPeers(addrs map[Key][]netip.AddrPort) error {
 	return errs
 }
 
+// SetAvoid names networks that are reached through the tunnel. Using an address in one of them
+// as a path would send the tunnel's packets into the tunnel itself.
+func (t *Transport) SetAvoid(networks []netip.Prefix) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.avoid = networks
+	for _, p := range t.peers {
+		p.paths = slices.DeleteFunc(p.paths, func(q *path) bool { return t.avoids(q.addr) })
+		if p.best != nil && t.avoids(p.best.addr) {
+			p.best, p.searchFrom, p.lastSearch = nil, time.Now(), time.Time{}
+		}
+	}
+}
+
+func (t *Transport) avoids(a netip.AddrPort) bool {
+	return slices.ContainsFunc(t.avoid, func(p netip.Prefix) bool { return p.Contains(a.Addr()) })
+}
+
 func (t *Transport) addPath(p *peer, a netip.AddrPort, learned bool) *path {
+	if t.avoids(a) {
+		return nil
+	}
 	for _, q := range p.paths {
 		if q.addr == a {
 			return q

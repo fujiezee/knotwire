@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -21,6 +22,7 @@ import (
 
 	"github.com/fujiezee/knotwire/internal/client"
 	"github.com/fujiezee/knotwire/internal/engine"
+	"github.com/fujiezee/knotwire/internal/proto"
 	"github.com/fujiezee/knotwire/internal/service"
 	"github.com/fujiezee/knotwire/internal/transport"
 )
@@ -32,6 +34,11 @@ const usage = `Usage: knotwire <command> [flags]
   install    Connect now and at every boot (needs root)
   uninstall  Stop, and no longer connect at boot (needs root)
   status     List the devices in the network
+
+  routes         List networks behind other devices
+  accept-routes  Use those networks: knotwire accept-routes on|off
+  offer          Give others access to a local network: knotwire offer 192.168.5.0/24
+                 List all of them each time, or none to stop
 `
 
 func main() {
@@ -85,6 +92,9 @@ func run(ctx context.Context, cmd string, args []string) error {
 		}
 		fmt.Println("Removed. This device is still a member of the network.")
 		return nil
+	case "routes", "accept-routes", "offer":
+		fs.Parse(args)
+		return routes(ctx, *path, cmd, fs.Args())
 	case "status":
 		fs.Parse(args)
 		return status(ctx, *path)
@@ -116,8 +126,10 @@ func up(ctx context.Context, path string, port uint16, relayOnly bool) error {
 		t.Close()
 		return err
 	}
-	e, err := engine.New(t, s.PrivateKey, port, s.Network, s.Address, transport.Config{
-		Server: api.Host(), DialRelay: api.DialRelay, RelayOnly: relayOnly,
+	e, err := engine.New(t, s.PrivateKey, port, s.Network, s.Address, engine.Options{
+		Transport:  transport.Config{Server: api.Host(), DialRelay: api.DialRelay, RelayOnly: relayOnly},
+		Route:      func(p netip.Prefix, add bool) error { return engine.Route(name, p, add) },
+		ServerAddr: api.Addr,
 	})
 	if err != nil {
 		return err
@@ -137,7 +149,13 @@ func up(ctx context.Context, path string, port uint16, relayOnly bool) error {
 		case <-ctx.Done():
 		}
 	}()
-	err = client.Run(ctx, api, e, 5*time.Second, e.Endpoints)
+	err = client.Run(ctx, api, e, 5*time.Second, func() engine.Settings {
+		// Read again each time, so changes need no restart.
+		if n, err := client.Load(path); err == nil {
+			s = n
+		}
+		return s.Settings()
+	})
 	if err == nil && !errors.Is(context.Cause(ctx), context.Canceled) {
 		err = context.Cause(ctx)
 	}
@@ -174,6 +192,69 @@ func install(path string) error {
 	return errors.New("installed, but not connected yet; " + service.LogHint)
 }
 
+func routes(ctx context.Context, path, cmd string, args []string) error {
+	s, err := client.Load(path)
+	if err != nil {
+		return err
+	}
+	switch {
+	case cmd == "accept-routes" && len(args) == 1 && (args[0] == "on" || args[0] == "off"):
+		s.AcceptRoutes = args[0] == "on"
+		err = s.Save(path)
+	case cmd == "offer" && len(args) == 1 && args[0] == "none":
+		s.Offers = nil
+		err = s.Save(path)
+	case cmd == "offer" && len(args) > 0 && len(args) <= proto.MaxRoutes:
+		s.Offers = nil
+		for _, a := range args {
+			p, err := netip.ParsePrefix(a)
+			if err != nil {
+				return err
+			}
+			if err := proto.ValidateRoute(p, s.Network); err != nil {
+				return err
+			}
+			if !slices.Contains(s.Offers, p) {
+				s.Offers = append(s.Offers, p)
+			}
+		}
+		err = s.Save(path)
+	case cmd != "routes" || len(args) != 0:
+		return errors.New("wrong arguments; run knotwire without arguments for help")
+	}
+	if err != nil {
+		return err
+	}
+	api, err := s.API()
+	if err != nil {
+		return err
+	}
+	r, err := api.Peers(ctx)
+	if err != nil {
+		return err
+	}
+	for _, p := range s.Offers {
+		state := "waiting for approval on the server"
+		if slices.Contains(r.Routes, p) {
+			state = "approved"
+		}
+		fmt.Printf("This device offers %s: %s\n", p, state)
+	}
+	if s.AcceptRoutes {
+		fmt.Println("This device uses networks behind other devices.")
+	} else {
+		fmt.Println("This device does not use networks behind other devices.")
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "NETWORK\tTHROUGH")
+	for _, p := range r.Peers {
+		for _, n := range p.Routes {
+			fmt.Fprintf(w, "%s\t%s\n", n, p.Name)
+		}
+	}
+	return w.Flush()
+}
+
 func status(ctx context.Context, path string) error {
 	s, err := client.Load(path)
 	if err != nil {
@@ -183,14 +264,14 @@ func status(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	peers, err := api.Peers(ctx)
+	r, err := api.Peers(ctx)
 	if err != nil {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tADDRESS\tLAST SEEN")
 	fmt.Fprintf(w, "%s\t%s\tthis device\n", s.Name, s.Address)
-	for _, p := range peers {
+	for _, p := range r.Peers {
 		seen := p.LastSeen.Local().Format(time.DateTime)
 		if time.Since(p.LastSeen) < 2*time.Minute {
 			seen = "online"

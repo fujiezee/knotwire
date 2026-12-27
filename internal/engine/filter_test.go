@@ -3,6 +3,7 @@ package engine
 import (
 	"encoding/binary"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 
@@ -19,12 +20,19 @@ var (
 
 type fakeTun struct {
 	tun.Device
-	out []byte
+	out chan []byte
 	got int
 }
 
+func (f *fakeTun) BatchSize() int { return 1 }
+func (f *fakeTun) Close() error   { close(f.out); return nil }
+
 func (f *fakeTun) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
-	sizes[0] = copy(bufs[0][offset:], f.out)
+	b, ok := <-f.out
+	if !ok {
+		return 0, os.ErrClosed
+	}
+	sizes[0] = copy(bufs[0][offset:], b)
 	return 1, nil
 }
 func (f *fakeTun) Write(bufs [][]byte, _ int) (int, error) { f.got += len(bufs); return len(bufs), nil }
@@ -37,16 +45,17 @@ type rig struct {
 }
 
 func newRig(t *testing.T, a proto.Access) *rig {
-	r := &rig{t: t, dev: &fakeTun{}, clock: time.Unix(1e9, 0)}
-	r.filter = newFilter(r.dev, me)
+	r := &rig{t: t, dev: &fakeTun{out: make(chan []byte, 1)}, clock: time.Unix(1e9, 0)}
+	r.filter = newFilter(r.dev, me, nil)
+	t.Cleanup(func() { r.filter.Close() })
 	r.filter.now = func() time.Time { return r.clock }
-	r.set(a)
+	r.set(a, nil)
 	return r
 }
 
 func (r *rig) send(b []byte) {
 	r.t.Helper()
-	r.dev.out = b
+	r.dev.out <- b
 	if _, err := r.Read([][]byte{make([]byte, 2000)}, []int{0}, 16); err != nil {
 		r.t.Fatal(err)
 	}
@@ -167,7 +176,7 @@ func TestFilterRevoked(t *testing.T) {
 	r.send(tcp(me, 22, peerA, 4000, ack))
 	r.expect(true, "UDP", udp(peerA, 4000, me, 53))
 	r.send(udp(me, 53, peerA, 4000))
-	r.set(proto.Access{Restricted: true})
+	r.set(proto.Access{Restricted: true}, nil)
 	r.expect(false, "TCP after removal", tcp(peerA, 4000, me, 22, ack))
 	r.send(tcp(me, 22, peerA, 4000, ack)) // a retransmission
 	r.expect(false, "TCP after a retransmission", tcp(peerA, 4000, me, 22, ack))

@@ -2,12 +2,16 @@ package engine
 
 import (
 	"encoding/binary"
+	"errors"
 	"net/netip"
+	"os"
+	"slices"
 	"sync"
 	"time"
 
 	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/fujiezee/knotwire/internal/forward"
 	"github.com/fujiezee/knotwire/internal/proto"
 )
 
@@ -40,58 +44,193 @@ type packet struct {
 	fragment         bool  // a later fragment, which has no ports
 }
 
-// filter decides which packets from peers reach this device. WireGuard has already checked
-// that the source address belongs to the sender.
+// filter decides which packets from peers reach this device or a network behind it.
+// WireGuard has already checked that the source address belongs to the sender.
 type filter struct {
 	tun.Device
 	self netip.Addr
+	dial forward.Dial
+
+	fromDevice chan *batch // filled by readDevice
+	fromFwd    chan *batch // filled by readForwarder
+	free       chan *batch // emptied batches going back to readDevice
+	freeFwd    chan *batch
+	closed     chan struct{}
+	closeOnce  sync.Once
 
 	mu        sync.Mutex
 	access    proto.Access
 	grants    map[netip.Addr][]proto.Grant
+	routes    []netip.Prefix     // networks this device forwards to
+	fwd       *forward.Forwarder // started with the first route
 	flows     map[flow]time.Time // when each expires
 	nextSweep time.Time
 	now       func() time.Time
 }
 
-func newFilter(t tun.Device, self netip.Addr) *filter {
-	return &filter{Device: t, self: self, flows: map[flow]time.Time{}, now: time.Now}
+// batch holds packets on their way to WireGuard.
+type batch struct {
+	bufs  [][]byte
+	sizes []int
+	n     int
+	err   error
 }
 
-func (f *filter) set(a proto.Access) {
+// headroom is space that a device may need in front of a packet.
+const headroom = 16
+
+func newBatch(n int) *batch {
+	b := &batch{bufs: make([][]byte, n), sizes: make([]int, n)}
+	for i := range b.bufs {
+		b.bufs[i] = make([]byte, headroom+maxPacket)
+	}
+	return b
+}
+
+// maxPacket is well above the MTU, which limits what a device can send.
+const maxPacket = 4096
+
+func newFilter(t tun.Device, self netip.Addr, dial forward.Dial) *filter {
+	f := &filter{
+		Device: t, self: self, dial: dial, flows: map[flow]time.Time{}, now: time.Now,
+		fromDevice: make(chan *batch), fromFwd: make(chan *batch),
+		free: make(chan *batch, 2), freeFwd: make(chan *batch, 2), closed: make(chan struct{}),
+	}
+	for range 2 {
+		f.free <- newBatch(t.BatchSize())
+		f.freeFwd <- newBatch(1)
+	}
+	go f.readDevice()
+	return f
+}
+
+func (f *filter) Close() error {
+	err := f.Device.Close()
+	f.closeOnce.Do(func() {
+		close(f.closed)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.fwd != nil {
+			f.fwd.Close()
+		}
+	})
+	return err
+}
+
+func (f *filter) set(a proto.Access, routes []netip.Prefix) error {
 	grants := map[netip.Addr][]proto.Grant{}
 	for _, g := range a.Grants {
 		grants[g.From] = append(grants[g.From], g)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.access, f.grants = a, grants
+	f.access, f.grants, f.routes = a, grants, nil
+	if len(routes) > 0 && f.fwd == nil {
+		select {
+		case <-f.closed:
+			return nil
+		default:
+		}
+		fwd, err := forward.New(MTU, f.dial)
+		if err != nil {
+			return err
+		}
+		f.fwd = fwd
+		go f.readForwarder(fwd)
+	}
+	f.routes = routes
+	return nil
 }
 
-// Read passes on packets from this device and remembers the connections it opens.
-func (f *filter) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
-	n, err := f.Device.Read(bufs, sizes, offset)
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	for i := range n {
-		if p, ok := parse(bufs[i][offset : offset+sizes[i]]); ok {
-			f.sent(p)
+func (f *filter) readDevice() {
+	for {
+		var b *batch
+		select {
+		case b = <-f.free:
+		case <-f.closed:
+			return
+		}
+		b.n, b.err = f.Device.Read(b.bufs, b.sizes, headroom)
+		stop := b.err != nil && !errors.Is(b.err, tun.ErrTooManySegments)
+		select {
+		case f.fromDevice <- b:
+		case <-f.closed:
+			return
+		}
+		if stop {
+			return
 		}
 	}
-	return n, err
+}
+
+func (f *filter) readForwarder(fwd *forward.Forwarder) {
+	for {
+		var b *batch
+		select {
+		case b = <-f.freeFwd:
+		case <-f.closed:
+			return
+		}
+		if b.sizes[0] = fwd.Out(b.bufs[0][headroom:]); b.sizes[0] == 0 {
+			return
+		}
+		b.n = 1
+		select {
+		case f.fromFwd <- b:
+		case <-f.closed:
+			return
+		}
+	}
+}
+
+// Read returns packets from this device, and from the networks behind it. It remembers the
+// connections that this device opens.
+func (f *filter) Read(bufs [][]byte, sizes []int, offset int) (int, error) {
+	var b *batch
+	select {
+	case b = <-f.fromDevice:
+		defer func() { f.free <- b }()
+		f.mu.Lock()
+		for i := range b.n {
+			if p, ok := parse(b.bufs[i][headroom : headroom+b.sizes[i]]); ok {
+				f.sent(p)
+			}
+		}
+		f.mu.Unlock()
+	case b = <-f.fromFwd:
+		defer func() { f.freeFwd <- b }()
+	case <-f.closed:
+		return 0, os.ErrClosed
+	}
+	for i := range b.n {
+		sizes[i] = copy(bufs[i][offset:], b.bufs[i][headroom:headroom+b.sizes[i]])
+	}
+	return b.n, b.err
 }
 
 // Write delivers the permitted packets from peers and drops the rest.
 func (f *filter) Write(bufs [][]byte, offset int) (int, error) {
 	n := len(bufs)
 	keep := bufs[:0]
+	var onward [][]byte
 	f.mu.Lock()
 	for _, b := range bufs {
-		if p, ok := parse(b[offset:]); ok && f.accepts(p) {
+		p, ok := parse(b[offset:])
+		switch {
+		case !ok:
+		case p.dst != f.self:
+			if f.forwards(p) {
+				onward = append(onward, b[offset:])
+			}
+		case f.accepts(p):
 			keep = append(keep, b)
 		}
 	}
+	fwd := f.fwd
 	f.mu.Unlock()
+	for _, b := range onward {
+		fwd.In(b)
+	}
 	if len(keep) == 0 {
 		return n, nil
 	}
@@ -155,7 +294,7 @@ func (f *filter) sent(p packet) {
 	// Answers to a peer's connection must not count as opening one. Otherwise that peer
 	// could keep the connection after its permission ends.
 	if p.protocol == protoTCP && p.flags&(syn|ack) != syn ||
-		p.protocol == protoUDP && f.granted(packet{src: p.dst, protocol: p.protocol, dstPort: p.srcPort}) {
+		p.protocol == protoUDP && f.granted(packet{src: p.dst, dst: f.self, protocol: p.protocol, dstPort: p.srcPort}) {
 		return
 	}
 	now := f.now()
@@ -204,11 +343,15 @@ func (f *filter) refresh(k flow, flags uint8) bool {
 	return true
 }
 
+// forwards decides about packets for other addresses. Only connections from peers go through,
+// never answers: a network behind this device cannot open connections to peers.
+func (f *filter) forwards(p packet) bool {
+	return (p.protocol == protoTCP || p.protocol == protoUDP) &&
+		slices.ContainsFunc(f.routes, func(r netip.Prefix) bool { return r.Contains(p.dst) }) &&
+		(!f.access.Restricted || p.fragment || f.granted(p))
+}
+
 func (f *filter) accepts(p packet) bool {
-	// Never act as a router: the packet could reach networks behind this device.
-	if p.dst != f.self {
-		return false
-	}
 	if !f.access.Restricted || p.fragment || f.granted(p) {
 		return true
 	}
@@ -223,7 +366,7 @@ func (f *filter) accepts(p packet) bool {
 		case 0, 3, 11: // ping answers and errors
 			return true
 		case 8: // ping works between devices that have any rule
-			return len(f.grants[p.src]) > 0
+			return slices.ContainsFunc(f.grants[p.src], func(g proto.Grant) bool { return !g.To.IsValid() })
 		}
 	}
 	return false
@@ -232,6 +375,9 @@ func (f *filter) accepts(p packet) bool {
 func (f *filter) granted(p packet) bool {
 	name := map[uint8]string{protoTCP: "tcp", protoUDP: "udp"}[p.protocol]
 	for _, g := range f.grants[p.src] {
+		if g.To.IsValid() != (p.dst != f.self) || g.To.IsValid() && !g.To.Contains(p.dst) {
+			continue
+		}
 		if len(g.Ports) == 0 {
 			return true
 		}

@@ -14,10 +14,12 @@ type Ports struct {
 	Last     uint16 `json:"last"`
 }
 
-// Grant lets one device reach the receiver of the message. No ports means all traffic.
+// Grant lets one device reach the receiver of the message, or a network behind the receiver
+// if To is set. No ports means all traffic.
 type Grant struct {
-	From  netip.Addr `json:"from"`
-	Ports []Ports    `json:"ports,omitempty"`
+	From  netip.Addr   `json:"from"`
+	To    netip.Prefix `json:"to,omitzero"`
+	Ports []Ports      `json:"ports,omitempty"`
 }
 
 // Access tells a device what it may accept from others. When Restricted is false it accepts

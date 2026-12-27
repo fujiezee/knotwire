@@ -3,6 +3,7 @@ package control
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 
 	"github.com/fujiezee/knotwire/internal/proto"
@@ -11,7 +12,8 @@ import (
 // Anyone stands for every device in a rule. It is not a valid device name.
 const Anyone = "*"
 
-// Rule lets one device open connections to another. No ports means all traffic.
+// Rule lets one device open connections to another, or to a network behind one. In that case
+// To holds the network, such as 192.168.5.0/24. No ports means all traffic.
 type Rule struct {
 	From  string        `json:"from"`
 	To    string        `json:"to"`
@@ -22,8 +24,27 @@ func (r Rule) covers(from, to string) bool {
 	return from != to && (r.From == Anyone || r.From == from) && (r.To == Anyone || r.To == to)
 }
 
-func (st *state) connected(a, b string) bool {
-	return !st.Restricted || slices.ContainsFunc(st.Rules, func(r Rule) bool { return r.covers(a, b) || r.covers(b, a) })
+// networks returns the parts of d's networks that r lets from reach.
+func (r Rule) networks(from string, d *Device) (out []netip.Prefix) {
+	to, err := netip.ParsePrefix(r.To)
+	if err != nil || from == d.Name || r.From != Anyone && r.From != from {
+		return nil
+	}
+	for _, p := range d.routes() {
+		if p.Overlaps(to) {
+			if to.Bits() > p.Bits() {
+				p = to
+			}
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func (st *state) connected(a, b *Device) bool {
+	return !st.Restricted || slices.ContainsFunc(st.Rules, func(r Rule) bool {
+		return r.covers(a.Name, b.Name) || r.covers(b.Name, a.Name) || r.networks(a.Name, b) != nil || r.networks(b.Name, a) != nil
+	})
 }
 
 // access lists what may reach d.
@@ -37,6 +58,9 @@ func (st *state) access(d *Device) proto.Access {
 			if r.covers(o.Name, d.Name) {
 				out.Grants = append(out.Grants, proto.Grant{From: o.Address, Ports: r.Ports})
 			}
+			for _, p := range r.networks(o.Name, d) {
+				out.Grants = append(out.Grants, proto.Grant{From: o.Address, To: p, Ports: r.Ports})
+			}
 		}
 	}
 	return out
@@ -45,7 +69,14 @@ func (st *state) access(d *Device) proto.Access {
 // Allow adds a rule. Rules have no effect until restrictions are on.
 func (s *Store) Allow(r Rule) error {
 	return s.update(func(st *state) error {
-		for _, name := range []string{r.From, r.To} {
+		names := []string{r.From, r.To}
+		if p, err := netip.ParsePrefix(r.To); err == nil {
+			if err := proto.ValidateRoute(p, st.Network); err != nil {
+				return err
+			}
+			names = names[:1]
+		}
+		for _, name := range names {
 			if name != Anyone && !slices.ContainsFunc(st.Devices, func(d Device) bool { return d.Name == name }) {
 				return fmt.Errorf("%w: %s", ErrNotFound, name)
 			}

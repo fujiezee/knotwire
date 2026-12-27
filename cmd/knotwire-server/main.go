@@ -34,9 +34,14 @@ const usage = `Usage: knotwire-server <command> [flags]
 
   rules     List access rules
   allow     Add a rule: knotwire-server allow <from> <to> <ports>
-            Devices are names or '*'. Ports are all, or a list like tcp/22,udp/5000-5010
+            Devices are names or '*'. <to> can also be a network such as 192.168.5.0/24.
+            Ports are all, or a list like tcp/22,udp/5000-5010
   disallow  Remove a rule: knotwire-server disallow <number>
   restrict  Block everything without a rule: knotwire-server restrict on|off
+
+  routes     List networks behind devices
+  approve    Let devices use a network: knotwire-server approve <device> <network>
+  unapprove  Withdraw that: knotwire-server unapprove <device> <network>
 `
 
 func main() {
@@ -120,6 +125,26 @@ func run(cmd string, args []string) error {
 			return err
 		}
 		return s.Remove(fs.Arg(0))
+	case "routes", "approve", "unapprove":
+		fs.Parse(args)
+		s, err := open(*dir)
+		if err != nil {
+			return err
+		}
+		switch {
+		case cmd == "routes" && fs.NArg() == 0:
+		case cmd != "routes" && fs.NArg() == 2:
+			p, err := netip.ParsePrefix(fs.Arg(1))
+			if err != nil {
+				return err
+			}
+			if err := s.SetRoute(fs.Arg(0), p, cmd == "approve"); err != nil {
+				return err
+			}
+		default:
+			return errWrongArguments
+		}
+		return printRoutes(s)
 	case "rules", "allow", "disallow", "restrict":
 		fs.Parse(args)
 		s, err := open(*dir)
@@ -132,6 +157,27 @@ func run(cmd string, args []string) error {
 		return printRules(s)
 	}
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+var errWrongArguments = errors.New("wrong arguments; run knotwire-server without arguments for help")
+
+func printRoutes(s *control.Store) error {
+	routes, err := s.Routes()
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "NETWORK\tDEVICE\tSTATE")
+	for _, r := range routes {
+		state := "waiting for approval"
+		if r.Approved && r.Offered {
+			state = "approved"
+		} else if r.Approved {
+			state = "approved, but no longer offered"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", r.Network, r.Device, state)
+	}
+	return w.Flush()
 }
 
 func changeRules(s *control.Store, cmd string, args []string) error {
@@ -157,7 +203,7 @@ func changeRules(s *control.Store, cmd string, args []string) error {
 	case cmd == "restrict" && len(args) == 1 && (args[0] == "on" || args[0] == "off"):
 		return s.Restrict(args[0] == "on")
 	}
-	return fmt.Errorf("wrong arguments; run knotwire-server without arguments for help")
+	return errWrongArguments
 }
 
 func printRules(s *control.Store) error {

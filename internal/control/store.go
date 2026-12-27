@@ -34,6 +34,9 @@ type Device struct {
 	proto.Peer
 	TokenHash string `json:"token_hash"`
 	Filters   bool   `json:"filters"` // the client enforces access rules
+
+	Offers   []netip.Prefix `json:"offers,omitempty"`
+	Approved []netip.Prefix `json:"approved,omitempty"`
 }
 
 type state struct {
@@ -242,20 +245,22 @@ func (s *Store) sync(token string, r *proto.SyncRequest) (resp proto.SyncRespons
 		}
 		d := &st.Devices[i]
 		stale := time.Since(d.LastSeen) > time.Minute
-		if r != nil && (stale || d.Filters != r.Filters || !slices.Equal(d.Endpoints, r.Endpoints)) {
-			d.Endpoints, d.Filters, d.LastSeen = r.Endpoints, r.Filters, time.Now()
+		if r != nil && (stale || d.Filters != r.Filters || !slices.Equal(d.Offers, r.Offers) || !slices.Equal(d.Endpoints, r.Endpoints)) {
+			d.Endpoints, d.Filters, d.Offers, d.LastSeen = r.Endpoints, r.Filters, r.Offers, time.Now()
 			if err := s.save(st); err != nil {
 				return err
 			}
 		}
-		resp.Access = st.access(d)
+		resp.Access, resp.Routes = st.access(d), d.routes()
 		resp.Peers = make([]proto.Peer, 0, len(st.Devices)-1)
 		if st.Restricted && !d.Filters {
 			return nil // it would accept everything, so it gets no peers
 		}
 		for j, o := range st.Devices {
-			if j != i && st.connected(d.Name, o.Name) {
-				resp.Peers = append(resp.Peers, o.Peer)
+			if j != i && st.connected(d, &o) {
+				p := o.Peer
+				p.Routes = o.routes()
+				resp.Peers = append(resp.Peers, p)
 			}
 		}
 		return nil
