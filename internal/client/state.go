@@ -32,6 +32,7 @@ type State struct {
 
 	Offers       []netip.Prefix `json:"offers,omitempty"`
 	AcceptRoutes bool           `json:"accept_routes,omitempty"`
+	NoNames      bool           `json:"no_names,omitempty"`
 }
 
 // DefaultPath is in the home folder of the person who runs the command, also under sudo.
@@ -143,5 +144,5 @@ func (s *State) save(path string) error {
 }
 
 func (s *State) Settings() engine.Settings {
-	return engine.Settings{Offers: s.Offers, AcceptRoutes: s.AcceptRoutes}
+	return engine.Settings{Offers: s.Offers, AcceptRoutes: s.AcceptRoutes, NoNames: s.NoNames}
 }

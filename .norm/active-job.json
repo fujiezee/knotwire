@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "005-subnet-routes",
-  "featureDirectory": ".norm/specs/005-subnet-routes",
-  "branch": "feat/subnet-routes",
+  "feature": "006-device-names",
+  "featureDirectory": ".norm/specs/006-device-names",
+  "branch": "feat/device-names",
   "source": "norm-do"
 }

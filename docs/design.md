@@ -1,6 +1,6 @@
 # Design
 
-Milestones M1 and M2, the access rules of M3 and the subnet routes of M4 are implemented. The
+Milestones M1 and M2, the access rules and device names of M3, and the subnet routes of M4 are implemented. The
 rest is a proposal.
 
 ## Principles
@@ -72,6 +72,19 @@ are off until the owner turns restrictions on.
   network it forwards to.
 
 The rules come from the coordination server, so they do not protect against a compromised one.
+
+## Device names
+
+The client writes the names of the devices it can see to a marked block in `/etc/hosts`. This
+needs no DNS server and does not compete with a VPN or proxy that manages DNS settings.
+
+Each device has a full name under `knotwire.internal`; `.internal` is reserved for private
+networks. It also has the short name, unless the hosts file already defines that name or it is
+the name of the computer itself. Names from the server must be single DNS labels, so they cannot
+add lines or other domains. A device can still choose a short name that is used on the local
+network, which then leads to that device; `knotwire names off` avoids this.
+
+If the block is damaged, the client leaves the file alone and logs it.
 
 ## Subnet routes
 

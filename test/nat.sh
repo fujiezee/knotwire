@@ -13,7 +13,7 @@ cleanup() {
 	pkill -f "$BIN/knotwire" || true
 	pkill -f "$WORK" || true
 	for n in $NS; do ip netns del "$n" 2>/dev/null || true; done
-	rm -rf "$WORK"
+	rm -rf "$WORK" /etc/netns/kw-dev-a /etc/netns/kw-dev-b
 }
 trap cleanup EXIT
 
@@ -35,6 +35,11 @@ wait_for() { # seconds, description, command...
 for n in $NS; do
 	ip netns add "$n"
 	ip -n "$n" link set lo up
+done
+# Each device gets its own hosts file, so the machine's stays untouched.
+for x in a b; do
+	mkdir -p /etc/netns/kw-dev-$x
+	echo "127.0.0.1 localhost" >/etc/netns/kw-dev-$x/hosts
 done
 ip -n kw-srv link add wan type bridge
 ip -n kw-srv addr add 203.0.113.1/24 dev wan
@@ -104,6 +109,15 @@ echo "== Ordinary routers: direct"
 start
 wait_for 30 "ping" $ping_b
 wait_for 30 "direct path" path_is "directly to 203.0.113"
+
+echo "== Device names"
+resolves() { ip netns exec kw-dev-a getent hosts "$1" | grep -q "^10.77.0.2 "; }
+wait_for 10 "the name" resolves b
+resolves b.knotwire.internal || fail "the full name"
+"$BIN/knotwire" names --state "$WORK/a/device.json" off
+wait_for 10 "names to be off" bash -c '[ "$(cat /etc/netns/kw-dev-a/hosts)" = "127.0.0.1 localhost" ]'
+"$BIN/knotwire" names --state "$WORK/a/device.json" on
+wait_for 10 "names to be on" resolves b
 
 echo "== Symmetric routers: relay"
 nat --random-fully

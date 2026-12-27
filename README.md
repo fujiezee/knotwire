@@ -42,6 +42,10 @@ sudo bin/knotwire install    # run it again after an update
 sudo bin/knotwire uninstall
 ```
 
+Devices reach each other by name, for example `ssh nas` or `ssh nas.knotwire.internal`. The client
+keeps the names in a marked block in `/etc/hosts`, and removes it when it stops. Names that the
+file already defines are left alone. `knotwire names off` turns this off on one device.
+
 `knotwire status` lists the devices. `knotwire-server remove <name>` cuts one off.
 
 By default every device can reach every other one. To allow only what you list, on the server:
