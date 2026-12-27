@@ -97,9 +97,7 @@ func (n *testNet) device(t *testing.T, name string, relayOnly bool) (*State, *ne
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, api, e, 50*time.Millisecond, func() []netip.AddrPort {
-			return []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), e.Port())}
-		})
+		done <- Run(ctx, api, e, 50*time.Millisecond, e.Endpoints)
 	}()
 	t.Cleanup(func() { cancel(); e.Close() })
 	return s, stack, e.Transport(), done

@@ -1,0 +1,15 @@
+{
+  "status": "accepted",
+  "spec": "002-nat-traversal",
+  "acceptedAt": "2026-12-27",
+  "verification": [
+    "go vet and go test -race on macOS and Linux",
+    "NAT simulation on Linux (test/nat.sh): direct path through ordinary NATs, relay through symmetric NATs, a 60 MB download survives relay to direct to relay with a matching checksum",
+    "Unit tests: changed, reflected and unknown probes are refused; a removed device loses the relay",
+    "Real networks: a Mac behind a home router and a cloud device whose firewall has no open device port connected directly after starting on the relay; 15 MB with a matching checksum both directly and relay-only"
+  ],
+  "notes": [
+    "In the real test the cloud device ran on the server machine, and the Macs used a rootless test client with the same transport code.",
+    "Not tried yet: two devices behind two different home or mobile networks."
+  ]
+}

@@ -67,7 +67,7 @@ func TestApplyIgnoresHostilePeers(t *testing.T) {
 
 func TestUsableEndpoints(t *testing.T) {
 	ap := netip.MustParseAddrPort
-	got := usable([]netip.AddrPort{ap("172.16.0.9:1"), ap("10.77.0.5:1"), ap("0.0.0.0:1"), ap("192.168.1.4:0"),
+	got := usable([]netip.AddrPort{ap("172.16.0.9:1"), ap("10.77.0.5:1"), ap("0.0.0.0:1"), ap("127.0.0.1:1"), ap("192.168.1.4:0"),
 		ap("255.255.255.255:1"), ap("224.0.0.1:1"), ap("[fe80::1]:1"), ap("[2001:db8::1]:1"), {}}, netip.MustParsePrefix("10.77.0.0/16"))
 	if want := []netip.AddrPort{ap("172.16.0.9:1"), ap("[2001:db8::1]:1")}; !slices.Equal(got, want) {
 		t.Fatalf("got %v", got)

@@ -32,7 +32,7 @@ func usable(in []netip.AddrPort, network netip.Prefix) []netip.AddrPort {
 	out := make([]netip.AddrPort, 0, len(in))
 	for _, ep := range in {
 		a := ep.Addr().Unmap()
-		if !ep.IsValid() || ep.Port() == 0 || a.IsUnspecified() || a.IsMulticast() || a.IsLinkLocalUnicast() ||
+		if !ep.IsValid() || ep.Port() == 0 || a.IsUnspecified() || a.IsLoopback() || a.IsMulticast() || a.IsLinkLocalUnicast() ||
 			a == netip.AddrFrom4([4]byte{255, 255, 255, 255}) || network.Contains(a) || len(out) == proto.MaxEndpoints {
 			continue
 		}

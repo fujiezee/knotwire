@@ -42,6 +42,7 @@ of `knotwire up` shows which. Use `knotwire up --relay-only` to test the relay.
 
 To connect devices on different networks, run the server on a machine with a public address and
 open port 8440 for both TCP and UDP. Devices use UDP port 47810 and need no open ports.
+If the server machine is also a device, join it with its public address, not `127.0.0.1`.
 
 ## Components
 
