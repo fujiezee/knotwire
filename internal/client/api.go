@@ -2,6 +2,7 @@
 package client
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/sha256"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/fujiezee/knotwire/internal/proto"
+	"github.com/fujiezee/knotwire/internal/relay"
 )
 
 // ErrRejected means the server no longer accepts this device or key.
@@ -26,7 +28,44 @@ var ErrRejected = errors.New("the server rejected this device")
 type API struct {
 	base  string
 	token string
+	tls   *tls.Config
 	http  *http.Client
+}
+
+// Host is the server's host and port, which also answers STUN over UDP.
+func (a *API) Host() string { return strings.TrimPrefix(a.base, "https://") }
+
+// DialRelay opens a connection to the relay on the server.
+func (a *API) DialRelay(ctx context.Context) (net.Conn, *bufio.Reader, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	conf := a.tls.Clone()
+	conf.NextProtos = []string{"http/1.1"} // HTTP/2 has no upgrade
+	c, err := (&tls.Dialer{Config: conf}).DialContext(ctx, "tcp", a.Host())
+	if err != nil {
+		return nil, nil, err
+	}
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	r, err := http.NewRequest(http.MethodGet, a.base+relay.Path, nil)
+	if err == nil {
+		r.Header.Set("Authorization", "Bearer "+a.token)
+		r.Header.Set("Connection", "Upgrade")
+		r.Header.Set("Upgrade", relay.Protocol)
+		err = r.Write(c)
+	}
+	br := bufio.NewReaderSize(c, 32<<10)
+	if err == nil {
+		var resp *http.Response
+		if resp, err = http.ReadResponse(br, r); err == nil && resp.StatusCode != http.StatusSwitchingProtocols {
+			err = fmt.Errorf("relay: %s", resp.Status)
+		}
+	}
+	if err != nil {
+		c.Close()
+		return nil, nil, err
+	}
+	c.SetDeadline(time.Time{})
+	return c, br, nil
 }
 
 // NewAPI talks to one server and trusts only the certificate with the given fingerprint.
@@ -41,23 +80,21 @@ func NewAPI(server string, fingerprint [sha256.Size]byte, token string) (*API, e
 	if u.Port() == "" {
 		u.Host = net.JoinHostPort(u.Hostname(), "8440")
 	}
-	return &API{base: "https://" + u.Host, token: token, http: &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &http.Transport{
-			// No proxy: the server is reached directly, often on the local network.
-			TLSClientConfig: &tls.Config{
-				MinVersion: tls.VersionTLS13,
-				// The usual checks are replaced by the pinned fingerprint below.
-				InsecureSkipVerify: true,
-				VerifyConnection: func(cs tls.ConnectionState) error {
-					if len(cs.PeerCertificates) == 0 || sha256.Sum256(cs.PeerCertificates[0].Raw) != fingerprint {
-						return errors.New("the server's certificate does not match the join key")
-					}
-					return nil
-				},
-			},
-			IdleConnTimeout: 90 * time.Second,
+	conf := &tls.Config{
+		MinVersion: tls.VersionTLS13,
+		// The usual checks are replaced by the pinned fingerprint below.
+		InsecureSkipVerify: true,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 || sha256.Sum256(cs.PeerCertificates[0].Raw) != fingerprint {
+				return errors.New("the server's certificate does not match the join key")
+			}
+			return nil
 		},
+	}
+	return &API{base: "https://" + u.Host, token: token, tls: conf, http: &http.Client{
+		Timeout: 10 * time.Second,
+		// No proxy: the server is reached directly, often on the local network.
+		Transport: &http.Transport{TLSClientConfig: conf, IdleConnTimeout: 90 * time.Second},
 	}}, nil
 }
 

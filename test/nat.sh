@@ -1,0 +1,138 @@
+#!/bin/bash
+# Tests NAT traversal on Linux with network namespaces. Needs root, iproute2, iptables, python3.
+#
+#   dev-a -- nat-a --+-- srv        Both devices sit behind their own router and even have the
+#   dev-b -- nat-b --+               same private address, as in many homes.
+set -euo pipefail
+
+BIN=$(realpath "${1:?usage: test/nat.sh <folder with the binaries>}")
+WORK=$(mktemp -d)
+NS="kw-srv kw-nat-a kw-nat-b kw-dev-a kw-dev-b"
+
+cleanup() {
+	pkill -f "$BIN/knotwire" || true
+	pkill -f "$WORK" || true
+	for n in $NS; do ip netns del "$n" 2>/dev/null || true; done
+	rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+fail() {
+	echo "FAIL: $*"
+	tail -n 30 "$WORK"/*.log || true
+	exit 1
+}
+
+wait_for() { # seconds, description, command...
+	local end=$((SECONDS + $1)) what=$2
+	shift 2
+	until "$@" >/dev/null 2>&1; do
+		[ $SECONDS -lt $end ] || fail "timeout: $what"
+		sleep 0.5
+	done
+}
+
+for n in $NS; do
+	ip netns add "$n"
+	ip -n "$n" link set lo up
+done
+ip -n kw-srv link add wan type bridge
+ip -n kw-srv addr add 203.0.113.1/24 dev wan
+ip -n kw-srv link set wan up
+i=11
+for x in a b; do
+	ip link add wan netns kw-nat-$x type veth peer name port-$x netns kw-srv
+	ip -n kw-srv link set port-$x master wan up
+	ip -n kw-nat-$x addr add 203.0.113.$i/24 dev wan
+	ip -n kw-nat-$x link set wan up
+	ip link add lan netns kw-nat-$x type veth peer name eth0 netns kw-dev-$x
+	ip -n kw-nat-$x addr add 192.168.10.1/24 dev lan
+	ip -n kw-nat-$x link set lan up
+	ip -n kw-dev-$x addr add 192.168.10.2/24 dev eth0
+	ip -n kw-dev-$x link set eth0 up
+	ip -n kw-dev-$x route add default via 192.168.10.1
+	ip netns exec kw-nat-$x sysctl -qw net.ipv4.ip_forward=1
+	i=$((i + 1))
+done
+
+# Extra arguments go to MASQUERADE. Unrequested packets from outside are dropped.
+nat() {
+	for x in a b; do
+		local run="ip netns exec kw-nat-$x"
+		$run iptables -F
+		$run iptables -t nat -F
+		$run iptables -t nat -A POSTROUTING -o wan -j MASQUERADE "$@"
+		for chain in INPUT FORWARD; do
+			$run iptables -A $chain -i wan -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT
+			$run iptables -A $chain -i wan -j DROP
+		done
+	done
+}
+
+# Blocks UDP between the two routers, but not to the server.
+block() { ip netns exec kw-nat-a iptables -I FORWARD -p udp -d 203.0.113.12 -j DROP; }
+unblock() { ip netns exec kw-nat-a iptables -D FORWARD -p udp -d 203.0.113.12 -j DROP; }
+
+# A new port each time: the routers still remember the mappings of the last one.
+port=47810
+start() {
+	port=$((port + 1))
+	pkill -x knotwire || true
+	for x in a b; do
+		wait_for 10 "old tunnel to close" bash -c "! ip -n kw-dev-$x link show knotwire0"
+		: >"$WORK/$x.log"
+		ip netns exec kw-dev-$x "$BIN/knotwire" up --port $port --state "$WORK/$x/device.json" >"$WORK/$x.log" 2>&1 &
+	done
+}
+
+path_is() { # the latest path of both devices
+	for x in a b; do grep connected "$WORK/$x.log" | tail -n 1 | grep -q "$1" || return 1; done
+}
+
+nat
+export HOME=$WORK
+ip netns exec kw-srv "$BIN/knotwire-server" init --data "$WORK/server"
+ip netns exec kw-srv "$BIN/knotwire-server" serve --data "$WORK/server" >"$WORK/server.log" 2>&1 &
+sleep 1
+for x in a b; do
+	key=$("$BIN/knotwire-server" key --data "$WORK/server")
+	ip netns exec kw-dev-$x "$BIN/knotwire" join --state "$WORK/$x/device.json" --server 203.0.113.1 --name $x "$key"
+done
+ping_b="ip netns exec kw-dev-a ping -c 1 -W 1 10.77.0.2"
+
+echo "== Ordinary routers: direct"
+start
+wait_for 30 "ping" $ping_b
+wait_for 30 "direct path" path_is "directly to 203.0.113"
+
+echo "== Symmetric routers: relay"
+nat --random-fully
+start
+wait_for 30 "ping" $ping_b
+sleep 15
+path_is "through the relay" || fail "expected the relay"
+$ping_b >/dev/null || fail "ping through the relay"
+
+echo "== A download survives relay -> direct -> relay"
+nat
+block
+start
+wait_for 30 "ping" $ping_b
+wait_for 20 "relay" path_is "through the relay"
+mkdir "$WORK/www"
+head -c 60000000 /dev/urandom >"$WORK/www/file"
+ip netns exec kw-dev-b python3 -m http.server 80 --bind 10.77.0.2 --directory "$WORK/www" >/dev/null 2>&1 &
+wait_for 10 "web server" ip netns exec kw-dev-a curl -sf -r 0-0 http://10.77.0.2/file
+ip netns exec kw-dev-a curl -sf --limit-rate 1200k -o "$WORK/got" http://10.77.0.2/file &
+download=$!
+sleep 3
+unblock
+wait_for 30 "direct path" path_is "directly to 203.0.113"
+kill -0 $download 2>/dev/null || fail "the download ended too early to test switching"
+block
+wait_for 30 "relay again" path_is "through the relay"
+kill -0 $download 2>/dev/null || fail "the download ended too early to test switching"
+wait $download || fail "download broke"
+cmp "$WORK/got" "$WORK/www/file" || fail "download damaged"
+
+echo "PASS"

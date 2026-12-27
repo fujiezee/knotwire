@@ -2,6 +2,8 @@ package client
 
 import (
 	"context"
+	"crypto/ecdh"
+	"encoding/base64"
 	"errors"
 	"io"
 	"net"
@@ -17,6 +19,8 @@ import (
 	"github.com/fujiezee/knotwire/internal/control"
 	"github.com/fujiezee/knotwire/internal/engine"
 	"github.com/fujiezee/knotwire/internal/proto"
+	"github.com/fujiezee/knotwire/internal/stun"
+	"github.com/fujiezee/knotwire/internal/transport"
 )
 
 type testNet struct {
@@ -40,6 +44,12 @@ func newTestNet(t *testing.T) *testNet {
 	if err != nil {
 		t.Fatal(err)
 	}
+	u, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(l.Addr().(*net.TCPAddr).AddrPort()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go stun.Serve(u)
+	t.Cleanup(func() { u.Close() })
 	srv := control.NewHTTPServer(s, cert)
 	go srv.ServeTLS(l, "", "")
 	t.Cleanup(func() { srv.Close() })
@@ -60,7 +70,7 @@ func (n *testNet) key(t *testing.T) string {
 }
 
 // device joins and runs a tunnel on a userspace network stack, so no root is needed.
-func (n *testNet) device(t *testing.T, name string) (*State, *netstack.Net, <-chan error) {
+func (n *testNet) device(t *testing.T, name string, relayOnly bool) (*State, *netstack.Net, *transport.Transport, <-chan error) {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "device.json")
 	if _, err := Join(t.Context(), path, n.addr, name, n.key(t)); err != nil {
@@ -74,23 +84,23 @@ func (n *testNet) device(t *testing.T, name string) (*State, *netstack.Net, <-ch
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := engine.New(tn, s.PrivateKey, 0, s.Network, s.Address)
+	api, err := s.API()
 	if err != nil {
 		t.Fatal(err)
 	}
-	api, err := s.API()
+	e, err := engine.New(tn, s.PrivateKey, 0, s.Network, s.Address, transport.Config{
+		Server: api.Host(), DialRelay: api.DialRelay, RelayOnly: relayOnly,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, api, e, 50*time.Millisecond, func() []netip.AddrPort {
-			return []netip.AddrPort{netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), e.Port())}
-		})
+		done <- Run(ctx, api, e, 50*time.Millisecond, e.Endpoints)
 	}()
 	t.Cleanup(func() { cancel(); e.Close() })
-	return s, stack, done
+	return s, stack, e.Transport(), done
 }
 
 func get(stack *netstack.Net, addr netip.Addr, timeout time.Duration) (string, error) {
@@ -105,9 +115,10 @@ func get(stack *netstack.Net, addr netip.Addr, timeout time.Duration) (string, e
 }
 
 func TestTunnelAndRemoval(t *testing.T) {
+	t.Parallel()
 	n := newTestNet(t)
-	a, stackA, _ := n.device(t, "a")
-	b, stackB, doneB := n.device(t, "b")
+	a, stackA, trA, _ := n.device(t, "a", false)
+	b, stackB, trB, doneB := n.device(t, "b", false)
 	if a.Address == b.Address {
 		t.Fatal("both devices got the same address")
 	}
@@ -122,6 +133,9 @@ func TestTunnelAndRemoval(t *testing.T) {
 	if got, err := get(stackB, a.Address, 20*time.Second); err != nil || got != page {
 		t.Fatalf("through the tunnel: %d bytes, %v", len(got), err)
 	}
+
+	wait(t, "a direct path", func() bool { return isDirect(trB.Path(key(t, a))) && isDirect(trA.Path(key(t, b))) })
+	wait(t, "a public address", func() bool { return len(trA.Public()) == 1 })
 
 	if err := n.store.Remove("b"); err != nil {
 		t.Fatal(err)
@@ -145,5 +159,74 @@ func TestJoinRefusesWrongServer(t *testing.T) {
 	_, err := Join(t.Context(), filepath.Join(t.TempDir(), "d.json"), fake.addr, "x", real.key(t))
 	if err == nil || !strings.Contains(err.Error(), "certificate") {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// One TCP connection must survive every change of path.
+func TestSwitchBetweenRelayAndDirect(t *testing.T) {
+	t.Parallel()
+	n := newTestNet(t)
+	a, stackA, trA, _ := n.device(t, "a", true)
+	b, stackB, trB, _ := n.device(t, "b", true)
+	l, err := stackA.ListenTCPAddrPort(netip.AddrPortFrom(a.Address, 7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		if c, err := l.Accept(); err == nil {
+			io.Copy(c, c)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	c, err := stackB.DialContextTCPAddrPort(ctx, netip.AddrPortFrom(a.Address, 7))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	echo := func(stage string) {
+		t.Helper()
+		want := []byte(strings.Repeat(stage+" ", 5000))
+		c.SetDeadline(time.Now().Add(15 * time.Second))
+		go c.Write(want)
+		got := make([]byte, len(want))
+		if _, err := io.ReadFull(c, got); err != nil || string(got) != string(want) {
+			t.Fatalf("%s: %v", stage, err)
+		}
+	}
+	paths := func() (string, string) { return trA.Path(key(t, b)), trB.Path(key(t, a)) }
+
+	echo("relay")
+	if x, y := paths(); x != "relay" || y != "relay" {
+		t.Fatalf("paths %q %q", x, y)
+	}
+	trA.SetRelayOnly(false)
+	trB.SetRelayOnly(false)
+	wait(t, "a direct path", func() bool { x, y := paths(); return isDirect(x) && isDirect(y) })
+	echo("direct")
+	// Only one side loses direct paths; the other must notice by itself.
+	trA.SetRelayOnly(true)
+	wait(t, "the relay again", func() bool { x, y := paths(); return x == "relay" && y == "relay" })
+	echo("relay again")
+}
+
+func isDirect(p string) bool { return p != "" && p != "relay" }
+
+func key(t *testing.T, s *State) transport.Key {
+	t.Helper()
+	b, _ := base64.StdEncoding.DecodeString(s.PrivateKey)
+	k, err := ecdh.X25519().NewPrivateKey(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return transport.Key(k.PublicKey().Bytes())
+}
+
+func wait(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("timeout waiting for " + what)
+		}
 	}
 }

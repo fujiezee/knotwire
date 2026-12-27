@@ -19,6 +19,7 @@ import (
 
 	"github.com/fujiezee/knotwire/internal/control"
 	"github.com/fujiezee/knotwire/internal/proto"
+	"github.com/fujiezee/knotwire/internal/stun"
 )
 
 const usage = `Usage: knotwire-server <command> [flags]
@@ -136,6 +137,18 @@ func serve(dir, listen string) error {
 	if err != nil {
 		return err
 	}
+	// STUN uses the same port number over UDP.
+	u, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(l.Addr().(*net.TCPAddr).AddrPort()))
+	if err != nil {
+		l.Close()
+		return err
+	}
+	defer u.Close()
+	go func() {
+		if err := stun.Serve(u); !errors.Is(err, net.ErrClosed) {
+			log.Printf("STUN stopped: %v", err)
+		}
+	}()
 	srv := control.NewHTTPServer(s, cert)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -145,7 +158,7 @@ func serve(dir, listen string) error {
 		defer cancel()
 		srv.Shutdown(c)
 	}()
-	log.Printf("listening on %s", l.Addr())
+	log.Printf("listening on %s (TCP and UDP)", l.Addr())
 	if err := srv.ServeTLS(l, "", ""); !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
