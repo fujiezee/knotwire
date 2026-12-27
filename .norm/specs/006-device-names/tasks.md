@@ -1,7 +1,7 @@
 # Tasks
 
-- [ ] Hosts file block
-- [ ] Client and command wiring
-- [ ] Tests, including the service test and test/nat.sh
-- [ ] README and design update
-- [ ] Check on two Macs
+- [x] Hosts file block
+- [x] Client and command wiring
+- [x] Tests, including the service test and test/nat.sh
+- [x] README and design update
+- [x] Check on two Macs

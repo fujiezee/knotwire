@@ -1,0 +1,10 @@
+{
+  "status": "accepted",
+  "spec": "006-device-names",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet for macOS and Linux; go test for all packages; go test -race for names and engine",
+    "test/service.sh and test/nat.sh on Debian 12: names resolve, and the hosts file is restored exactly",
+    "Two Macs: ping and SSH by name in both directions; names off restores the hosts file"
+  ]
+}
