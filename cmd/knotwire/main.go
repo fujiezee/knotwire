@@ -22,6 +22,7 @@ import (
 
 	"github.com/fujiezee/knotwire/internal/client"
 	"github.com/fujiezee/knotwire/internal/engine"
+	"github.com/fujiezee/knotwire/internal/names"
 	"github.com/fujiezee/knotwire/internal/proto"
 	"github.com/fujiezee/knotwire/internal/service"
 	"github.com/fujiezee/knotwire/internal/transport"
@@ -35,6 +36,7 @@ const usage = `Usage: knotwire <command> [flags]
   uninstall  Stop, and no longer connect at boot (needs root)
   status     List the devices in the network
 
+  names          Use device names, as in ssh <name>: knotwire names on|off
   routes         List networks behind other devices
   accept-routes  Use those networks: knotwire accept-routes on|off
   offer          Give others access to a local network: knotwire offer 192.168.5.0/24
@@ -90,8 +92,23 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if err := service.Uninstall(); err != nil {
 			return err
 		}
+		// The client does this itself, unless it was killed.
+		if err := names.Update(names.Path, nil); err != nil {
+			return err
+		}
 		fmt.Println("Removed. This device is still a member of the network.")
 		return nil
+	case "names":
+		fs.Parse(args)
+		if fs.NArg() != 1 || fs.Arg(0) != "on" && fs.Arg(0) != "off" {
+			return errors.New("usage: knotwire names on|off")
+		}
+		s, err := client.Load(*path)
+		if err != nil {
+			return err
+		}
+		s.NoNames = fs.Arg(0) == "off"
+		return s.Save(*path)
 	case "routes", "accept-routes", "offer":
 		fs.Parse(args)
 		return routes(ctx, *path, cmd, fs.Args())
@@ -126,9 +143,12 @@ func up(ctx context.Context, path string, port uint16, relayOnly bool) error {
 		t.Close()
 		return err
 	}
+	host, _, _ := strings.Cut(systemName(), ".")
+	defer names.Update(names.Path, nil)
 	e, err := engine.New(t, s.PrivateKey, port, s.Network, s.Address, engine.Options{
 		Transport:  transport.Config{Server: api.Host(), DialRelay: api.DialRelay, RelayOnly: relayOnly},
 		Route:      func(p netip.Prefix, add bool) error { return engine.Route(name, p, add) },
+		Names:      func(m map[string]netip.Addr) error { return names.Update(names.Path, m, host, systemName()) },
 		ServerAddr: api.Addr,
 	})
 	if err != nil {
@@ -283,8 +303,13 @@ func status(ctx context.Context, path string) error {
 
 var notName = regexp.MustCompile(`[^a-z0-9]+`)
 
-func hostname() string {
+func systemName() string {
 	h, _ := os.Hostname()
+	return h
+}
+
+func hostname() string {
+	h := systemName()
 	h, _, _ = strings.Cut(strings.ToLower(h), ".")
 	h = strings.Trim(notName.ReplaceAllString(h, "-"), "-")
 	if h == "" {

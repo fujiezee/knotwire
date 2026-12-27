@@ -44,6 +44,8 @@ type Options struct {
 	Transport transport.Config
 	// Route adds or removes a system route into the tunnel. Nil leaves the system alone.
 	Route func(p netip.Prefix, add bool) error
+	// Names makes the peers' names known to the system. Nil leaves the system alone.
+	Names func(map[string]netip.Addr) error
 	// ServerAddr is the address the coordination server was last reached at.
 	ServerAddr func() netip.Addr
 	// Dial opens forwarded connections. Nil uses the system.
@@ -65,6 +67,7 @@ type Engine struct {
 	system map[netip.Prefix]bool          // wanted system routes, and whether they were added
 
 	lastRetry time.Time
+	nameError string
 
 	dev     *device.Device
 	net     *transport.Transport
@@ -215,7 +218,29 @@ func (e *Engine) Apply(r proto.SyncResponse, s Settings) error {
 	}
 	e.routes = routes
 	e.addRoutes(routes)
+	e.setNames(s)
 	return e.report()
+}
+
+// setNames runs on every sync, so it also repairs the names if something else removed them.
+func (e *Engine) setNames(s Settings) {
+	if e.opts.Names == nil {
+		return
+	}
+	list := map[string]netip.Addr{}
+	if !s.NoNames {
+		for _, p := range e.peers {
+			list[p.name] = p.address
+		}
+	}
+	text := ""
+	if err := e.opts.Names(list); err != nil {
+		text = err.Error()
+	}
+	if text != "" && text != e.nameError {
+		log.Printf("cannot set device names: %s", text)
+	}
+	e.nameError = text
 }
 
 // report logs changes in how each peer is reached, and calls peers that do not answer.

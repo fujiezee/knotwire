@@ -20,6 +20,8 @@ type Settings struct {
 	Offers []netip.Prefix
 	// AcceptRoutes sends traffic for networks behind peers into the tunnel.
 	AcceptRoutes bool
+	// NoNames keeps device names out of the system.
+	NoNames bool
 }
 
 const routeRetry = time.Minute
