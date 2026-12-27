@@ -128,10 +128,8 @@ func (a *API) Join(ctx context.Context, req proto.JoinRequest) (r proto.JoinResp
 	return r, a.call(ctx, http.MethodPost, proto.PathJoin, req, &r)
 }
 
-func (a *API) Sync(ctx context.Context, endpoints []netip.AddrPort) ([]proto.Peer, error) {
-	var r proto.SyncResponse
-	err := a.call(ctx, http.MethodPost, proto.PathSync, proto.SyncRequest{Endpoints: endpoints}, &r)
-	return r.Peers, err
+func (a *API) Sync(ctx context.Context, endpoints []netip.AddrPort) (r proto.SyncResponse, err error) {
+	return r, a.call(ctx, http.MethodPost, proto.PathSync, proto.SyncRequest{Endpoints: endpoints, Filters: true}, &r)
 }
 
 func (a *API) Peers(ctx context.Context) ([]proto.Peer, error) {

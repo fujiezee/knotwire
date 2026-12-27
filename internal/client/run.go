@@ -17,7 +17,7 @@ func Run(ctx context.Context, api *API, e *engine.Engine, every time.Duration, e
 	defer t.Stop()
 	online := true
 	for {
-		peers, err := api.Sync(ctx, endpoints())
+		resp, err := api.Sync(ctx, endpoints())
 		switch {
 		case ctx.Err() != nil:
 			return nil
@@ -33,7 +33,7 @@ func Run(ctx context.Context, api *API, e *engine.Engine, every time.Duration, e
 				log.Print("server reachable again")
 			}
 			online = true
-			if err := e.Apply(peers); err != nil {
+			if err := e.Apply(resp); err != nil {
 				return err
 			}
 		}

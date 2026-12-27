@@ -103,12 +103,12 @@ func Handler(s *Store) http.Handler {
 			http.Error(w, "too many endpoints", http.StatusBadRequest)
 			return
 		}
-		peers, err := s.Sync(bearer(r), req.Endpoints)
-		reply(w, proto.SyncResponse{Peers: peers}, err)
+		resp, err := s.Sync(bearer(r), req)
+		reply(w, resp, err)
 	})
 	mux.HandleFunc("GET "+proto.PathSync, func(w http.ResponseWriter, r *http.Request) {
-		peers, err := s.Peers(bearer(r))
-		reply(w, proto.SyncResponse{Peers: peers}, err)
+		resp, err := s.Peers(bearer(r))
+		reply(w, resp, err)
 	})
 	mux.Handle("GET "+relay.Path, relay.NewServer(func(r *http.Request) (relay.Key, error) {
 		text, err := s.Authenticate(bearer(r))

@@ -13,6 +13,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -29,6 +31,12 @@ const usage = `Usage: knotwire-server <command> [flags]
   key      Create a one-time join key
   devices  List devices
   remove   Remove a device: knotwire-server remove <name>
+
+  rules     List access rules
+  allow     Add a rule: knotwire-server allow <from> <to> <ports>
+            Devices are names or '*'. Ports are all, or a list like tcp/22,udp/5000-5010
+  disallow  Remove a rule: knotwire-server disallow <number>
+  restrict  Block everything without a rule: knotwire-server restrict on|off
 `
 
 func main() {
@@ -112,8 +120,68 @@ func run(cmd string, args []string) error {
 			return err
 		}
 		return s.Remove(fs.Arg(0))
+	case "rules", "allow", "disallow", "restrict":
+		fs.Parse(args)
+		s, err := open(*dir)
+		if err != nil {
+			return err
+		}
+		if err := changeRules(s, cmd, fs.Args()); err != nil {
+			return err
+		}
+		return printRules(s)
 	}
 	return fmt.Errorf("unknown command %q", cmd)
+}
+
+func changeRules(s *control.Store, cmd string, args []string) error {
+	switch {
+	case cmd == "rules" && len(args) == 0:
+		return nil
+	case cmd == "allow" && len(args) == 3:
+		ports, err := proto.ParsePorts(args[2])
+		if err != nil {
+			return err
+		}
+		return s.Allow(control.Rule{From: args[0], To: args[1], Ports: ports})
+	case cmd == "disallow" && len(args) == 1:
+		_, rules, _, err := s.Rules()
+		if err != nil {
+			return err
+		}
+		n, err := strconv.Atoi(args[0])
+		if err != nil || n < 1 || n > len(rules) {
+			return fmt.Errorf("there is no rule %s", args[0])
+		}
+		return s.Disallow(n-1, rules[n-1])
+	case cmd == "restrict" && len(args) == 1 && (args[0] == "on" || args[0] == "off"):
+		return s.Restrict(args[0] == "on")
+	}
+	return fmt.Errorf("wrong arguments; run knotwire-server without arguments for help")
+}
+
+func printRules(s *control.Store) error {
+	restricted, rules, outdated, err := s.Rules()
+	if err != nil {
+		return err
+	}
+	if restricted {
+		fmt.Println("Restrictions are on. Only these rules allow access:")
+	} else {
+		fmt.Println("Restrictions are off. All devices can reach each other, and rules have no effect.")
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "RULE\tFROM\tTO\tPORTS")
+	for i, r := range rules {
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\n", i+1, r.From, r.To, proto.FormatPorts(r.Ports))
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if len(outdated) > 0 {
+		fmt.Printf("Too old for restrictions, or not connected since the update: %s\n", strings.Join(outdated, ", "))
+	}
+	return nil
 }
 
 func open(dir string) (*control.Store, error) {

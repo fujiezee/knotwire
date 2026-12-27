@@ -1,0 +1,12 @@
+{
+  "status": "accepted",
+  "spec": "004-access-rules",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet for macOS and Linux; go test -race for all packages",
+    "Tunnel test over the relay and over a direct path: permitted direction, blocked direction, open connection ends when its rule is removed",
+    "Filter tests with malformed and hostile packets, and a short fuzz run of the parser",
+    "test/nat.sh on Debian 12, including the new access rules stage"
+  ],
+  "notes": ["Not yet installed on the owner's Macs or on the public server."]
+}
