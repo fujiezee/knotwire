@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "006-device-names",
-  "featureDirectory": ".norm/specs/006-device-names",
-  "branch": "feat/device-names",
+  "feature": "007-key-expiry",
+  "featureDirectory": ".norm/specs/007-key-expiry",
+  "branch": "feat/key-expiry",
   "source": "norm-do"
 }

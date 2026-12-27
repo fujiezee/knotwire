@@ -48,6 +48,18 @@ file already defines are left alone. `knotwire names off` turns this off on one 
 
 `knotwire status` lists the devices. `knotwire-server remove <name>` cuts one off.
 
+A device loses access 180 days after joining, or when it has not connected for 90 days. The owner
+restores it on the server:
+
+```bash
+bin/knotwire-server devices          # shows when access ends
+bin/knotwire-server renew laptop     # for another 180 days
+bin/knotwire-server renew nas never  # for devices that must not drop out
+```
+
+`expire-after` and `expire-idle` change these limits. Networks created before this feature have no
+limits until you set them. If a device is lost, remove it at once instead of waiting.
+
 By default every device can reach every other one. To allow only what you list, on the server:
 
 ```bash

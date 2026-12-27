@@ -46,6 +46,8 @@ type SyncResponse struct {
 	Access Access `json:"access"`
 	// Routes are the receiver's own offers that the owner approved.
 	Routes []netip.Prefix `json:"routes,omitempty"`
+	// Expires is when the receiver loses access. Zero means never.
+	Expires time.Time `json:"expires,omitzero"`
 }
 
 type Peer struct {

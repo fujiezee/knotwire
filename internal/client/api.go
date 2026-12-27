@@ -26,6 +26,9 @@ import (
 // ErrRejected means the server no longer accepts this device or key.
 var ErrRejected = errors.New("the server rejected this device")
 
+// ErrExpired means the device keeps its place, but has no access until the owner renews it.
+var ErrExpired = errors.New("this device's access has expired; ask the owner to renew it on the server")
+
 type API struct {
 	base   string
 	token  string
@@ -137,6 +140,9 @@ func (a *API) call(ctx context.Context, method, path string, in, out any) error 
 		msg, _ := io.ReadAll(io.LimitReader(body, 200))
 		if resp.StatusCode == http.StatusUnauthorized {
 			return fmt.Errorf("%w: %s", ErrRejected, strings.TrimSpace(string(msg)))
+		}
+		if resp.StatusCode == http.StatusForbidden {
+			return ErrExpired
 		}
 		return fmt.Errorf("server: %s", strings.TrimSpace(string(msg)))
 	}

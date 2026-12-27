@@ -148,6 +148,8 @@ func reply(w http.ResponseWriter, v any, err error) {
 		json.NewEncoder(w).Encode(v)
 	case errors.Is(err, ErrBadJoinKey), errors.Is(err, ErrNotFound):
 		http.Error(w, err.Error(), http.StatusUnauthorized)
+	case errors.Is(err, ErrExpired):
+		http.Error(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, ErrConflict), errors.Is(err, ErrFull):
 		http.Error(w, err.Error(), http.StatusConflict)
 	default:

@@ -1,7 +1,6 @@
 # Design
 
-Milestones M1 and M2, the access rules and device names of M3, and the subnet routes of M4 are implemented. The
-rest is a proposal.
+Milestones M1 to M3 and the subnet routes of M4 are implemented. The rest is a proposal.
 
 ## Principles
 
@@ -72,6 +71,19 @@ are off until the owner turns restrictions on.
   network it forwards to.
 
 The rules come from the coordination server, so they do not protect against a compromised one.
+
+## Expiry
+
+Access ends a set time after joining or renewal, and after a set time without a connection. The
+server checks both on every request, before it records the visit, so an idle device cannot bring
+itself back. An expired device gets no peers and is left out of everyone else's list, and the relay
+closes its connection.
+
+It remains a member. Its client keeps asking, so a renewal by the owner takes effect within
+seconds. Renewal keeps the device's key pair; removing the device and joining again replaces it.
+
+Clients keep existing connections while the server is unreachable, so an expiry that falls in that
+time takes effect when the server is back.
 
 ## Device names
 

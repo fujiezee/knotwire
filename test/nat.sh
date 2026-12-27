@@ -119,6 +119,21 @@ wait_for 10 "names to be off" bash -c '[ "$(cat /etc/netns/kw-dev-a/hosts)" = "1
 "$BIN/knotwire" names --state "$WORK/a/device.json" on
 wait_for 10 "names to be on" resolves b
 
+echo "== Expired access"
+python3 - "$WORK/server/network.json" <<'EOF'
+import json, sys
+p = sys.argv[1]
+s = json.load(open(p))
+[d] = [d for d in s["devices"] if d["name"] == "b"]
+d["expires"] = "2020-01-01T00:00:00Z"
+json.dump(s, open(p, "w"))
+EOF
+no_ping() { ! $ping_b; }
+wait_for 15 "access to end" no_ping
+grep -q "access has expired" "$WORK/b.log" || fail "the device does not say why"
+"$BIN/knotwire-server" renew --data "$WORK/server" b >/dev/null
+wait_for 30 "access to return" $ping_b
+
 echo "== Symmetric routers: relay"
 nat --random-fully
 start

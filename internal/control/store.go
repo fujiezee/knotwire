@@ -37,6 +37,9 @@ type Device struct {
 
 	Offers   []netip.Prefix `json:"offers,omitempty"`
 	Approved []netip.Prefix `json:"approved,omitempty"`
+
+	Expires  time.Time `json:"expires,omitzero"`
+	NoExpiry bool      `json:"no_expiry,omitempty"` // exempt from the policy
 }
 
 type state struct {
@@ -47,11 +50,15 @@ type state struct {
 
 	Restricted bool   `json:"restricted"`
 	Rules      []Rule `json:"rules,omitempty"`
+	Policy     Policy `json:"policy,omitzero"`
 }
 
 // Store keeps the state in one file. Every operation locks and rereads it, so the admin
 // commands can run while the server does. Secrets are stored only as hashes.
-type Store struct{ dir string }
+type Store struct {
+	dir string
+	now func() time.Time
+}
 
 // ValidateNetwork accepts private IPv4 ranges only, so a network can never capture
 // internet traffic. Clients apply the same rule to what the server tells them.
@@ -69,20 +76,20 @@ func Init(dir string, network netip.Prefix) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{dir}
+	s := &Store{dir, time.Now}
 	err := s.locked(func() error {
 		if _, err := os.Stat(s.path()); err == nil {
 			return errors.New("a network already exists in this folder")
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		return s.save(&state{Network: network, LastAddr: network.Addr()})
+		return s.save(&state{Network: network, LastAddr: network.Addr(), Policy: Policy{defaultLife, defaultIdle}})
 	})
 	return s, err
 }
 
 func Open(dir string) (*Store, error) {
-	s := &Store{dir}
+	s := &Store{dir, time.Now}
 	return s, s.view(func(*state) error { return nil })
 }
 
@@ -164,7 +171,7 @@ func (s *Store) AddJoinKey(ttl time.Duration) (string, error) {
 		return "", errors.New("the lifetime must be positive")
 	}
 	secret := proto.NewSecret()
-	now := time.Now()
+	now := s.now()
 	return secret, s.update(func(st *state) error {
 		st.JoinKeys = slices.DeleteFunc(st.JoinKeys, func(k joinKey) bool { return !now.Before(k.Expires) })
 		st.JoinKeys = append(st.JoinKeys, joinKey{hash(secret), now.Add(ttl)})
@@ -174,7 +181,7 @@ func (s *Store) AddJoinKey(ttl time.Duration) (string, error) {
 
 func (s *Store) Join(r proto.JoinRequest) (resp proto.JoinResponse, err error) {
 	err = s.update(func(st *state) error {
-		h, now := hash(r.Secret), time.Now()
+		h, now := hash(r.Secret), s.now()
 		i := slices.IndexFunc(st.JoinKeys, func(k joinKey) bool { return sameHash(k.Hash, h) && now.Before(k.Expires) })
 		if i < 0 {
 			return ErrBadJoinKey
@@ -192,6 +199,7 @@ func (s *Store) Join(r proto.JoinRequest) (resp proto.JoinResponse, err error) {
 		st.Devices = append(st.Devices, Device{
 			Peer:      proto.Peer{Name: st.uniqueName(r.Name), PublicKey: r.PublicKey, Address: addr, LastSeen: now},
 			TokenHash: hash(token),
+			Expires:   st.renewed(now),
 		})
 		resp = proto.JoinResponse{Token: token, Address: addr, Network: st.Network}
 		return nil
@@ -243,21 +251,28 @@ func (s *Store) sync(token string, r *proto.SyncRequest) (resp proto.SyncRespons
 		if i < 0 {
 			return ErrNotFound
 		}
-		d := &st.Devices[i]
-		stale := time.Since(d.LastSeen) > time.Minute
+		d, now := &st.Devices[i], s.now()
+		// Before recording the visit, so an idle device cannot renew itself.
+		if st.expired(d, now) {
+			return ErrExpired
+		}
+		stale := now.Sub(d.LastSeen) > time.Minute
 		if r != nil && (stale || d.Filters != r.Filters || !slices.Equal(d.Offers, r.Offers) || !slices.Equal(d.Endpoints, r.Endpoints)) {
-			d.Endpoints, d.Filters, d.Offers, d.LastSeen = r.Endpoints, r.Filters, r.Offers, time.Now()
+			d.Endpoints, d.Filters, d.Offers, d.LastSeen = r.Endpoints, r.Filters, r.Offers, now
 			if err := s.save(st); err != nil {
 				return err
 			}
 		}
 		resp.Access, resp.Routes = st.access(d), d.routes()
+		if !d.NoExpiry {
+			resp.Expires = d.Expires
+		}
 		resp.Peers = make([]proto.Peer, 0, len(st.Devices)-1)
 		if st.Restricted && !d.Filters {
 			return nil // it would accept everything, so it gets no peers
 		}
 		for j, o := range st.Devices {
-			if j != i && st.connected(d, &o) {
+			if j != i && !st.expired(&o, now) && st.connected(d, &o) {
 				p := o.Peer
 				p.Routes = o.routes()
 				resp.Peers = append(resp.Peers, p)
@@ -276,20 +291,13 @@ func (s *Store) Authenticate(token string) (publicKey string, err error) {
 		if i < 0 {
 			return ErrNotFound
 		}
+		if st.expired(&st.Devices[i], s.now()) {
+			return ErrExpired
+		}
 		publicKey = st.Devices[i].PublicKey
 		return nil
 	})
 	return publicKey, err
-}
-
-func (s *Store) Devices() (out []proto.Peer, err error) {
-	err = s.view(func(st *state) error {
-		for _, d := range st.Devices {
-			out = append(out, d.Peer)
-		}
-		return nil
-	})
-	return out, err
 }
 
 func (s *Store) Remove(name string) error {
