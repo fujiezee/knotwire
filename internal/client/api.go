@@ -1,0 +1,104 @@
+// Package client joins a network and keeps the tunnel in step with the server.
+package client
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"strings"
+	"time"
+
+	"github.com/fujiezee/knotwire/internal/proto"
+)
+
+// ErrRejected means the server no longer accepts this device or key.
+var ErrRejected = errors.New("the server rejected this device")
+
+type API struct {
+	base  string
+	token string
+	http  *http.Client
+}
+
+// NewAPI talks to one server and trusts only the certificate with the given fingerprint.
+func NewAPI(server string, fingerprint [sha256.Size]byte, token string) (*API, error) {
+	if !strings.Contains(server, "://") {
+		server = "https://" + server
+	}
+	u, err := url.Parse(server)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || strings.Trim(u.Path, "/") != "" {
+		return nil, fmt.Errorf("invalid server address %q", server)
+	}
+	if u.Port() == "" {
+		u.Host = net.JoinHostPort(u.Hostname(), "8440")
+	}
+	return &API{base: "https://" + u.Host, token: token, http: &http.Client{
+		Timeout: 10 * time.Second,
+		Transport: &http.Transport{
+			// No proxy: the server is reached directly, often on the local network.
+			TLSClientConfig: &tls.Config{
+				MinVersion: tls.VersionTLS13,
+				// The usual checks are replaced by the pinned fingerprint below.
+				InsecureSkipVerify: true,
+				VerifyConnection: func(cs tls.ConnectionState) error {
+					if len(cs.PeerCertificates) == 0 || sha256.Sum256(cs.PeerCertificates[0].Raw) != fingerprint {
+						return errors.New("the server's certificate does not match the join key")
+					}
+					return nil
+				},
+			},
+			IdleConnTimeout: 90 * time.Second,
+		},
+	}}, nil
+}
+
+func (a *API) call(ctx context.Context, method, path string, in, out any) error {
+	b, err := json.Marshal(in)
+	if err != nil {
+		return err
+	}
+	r, err := http.NewRequestWithContext(ctx, method, a.base+path, bytes.NewReader(b))
+	if err != nil {
+		return err
+	}
+	r.Header.Set("Authorization", "Bearer "+a.token)
+	resp, err := a.http.Do(r)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body := io.LimitReader(resp.Body, 8<<20)
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(body, 200))
+		if resp.StatusCode == http.StatusUnauthorized {
+			return fmt.Errorf("%w: %s", ErrRejected, strings.TrimSpace(string(msg)))
+		}
+		return fmt.Errorf("server: %s", strings.TrimSpace(string(msg)))
+	}
+	return json.NewDecoder(body).Decode(out)
+}
+
+func (a *API) Join(ctx context.Context, req proto.JoinRequest) (r proto.JoinResponse, err error) {
+	return r, a.call(ctx, http.MethodPost, proto.PathJoin, req, &r)
+}
+
+func (a *API) Sync(ctx context.Context, endpoints []netip.AddrPort) ([]proto.Peer, error) {
+	var r proto.SyncResponse
+	err := a.call(ctx, http.MethodPost, proto.PathSync, proto.SyncRequest{Endpoints: endpoints}, &r)
+	return r.Peers, err
+}
+
+func (a *API) Peers(ctx context.Context) ([]proto.Peer, error) {
+	var r proto.SyncResponse
+	err := a.call(ctx, http.MethodGet, proto.PathSync, nil, &r)
+	return r.Peers, err
+}

@@ -1,6 +1,6 @@
 # Design
 
-This is a proposal. Nothing here is implemented yet.
+Milestone M1 is implemented. Everything after it is a proposal.
 
 ## Principles
 
@@ -15,11 +15,22 @@ This is a proposal. Nothing here is implemented yet.
 
 1. A device creates a key pair and joins with a one-time key from the coordination server.
 2. The server assigns a private address and sends the device its list of allowed peers.
-3. Peers find their public endpoints with STUN and exchange them through the server.
-4. Both sides try to connect directly by UDP hole punching.
-5. If that fails, traffic goes through the relay while direct attempts continue.
+3. Devices report their local addresses, and peers on the same network connect directly.
+
+Planned for M2:
+
+1. Peers find their public endpoints with STUN and exchange them through the server.
+2. Both sides try to connect directly by UDP hole punching.
+3. If that fails, traffic goes through the relay while direct attempts continue.
 
 ## Trust model
+
+A join key contains a one-time secret and the fingerprint of the server's TLS certificate. The
+client checks the fingerprint before it sends the secret, so nobody on the local network can
+pose as the server. The server stores only hashes of join keys and device tokens.
+
+Clients do not let the server control routing. They accept private IPv4 ranges only, and one
+address inside the network for each peer.
 
 The coordination server decides which public keys belong to the network. A compromised server
 could therefore add a hostile device, although it could not decrypt traffic between existing
@@ -40,4 +51,3 @@ question.
 
 - Sign-in: one-time keys only, or OpenID Connect as well?
 - Relay transport: UDP only, or HTTPS too for networks that block UDP?
-- Address range: `100.64.0.0/10` conflicts with other mesh VPNs on the same device.
