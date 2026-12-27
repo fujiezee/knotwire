@@ -7,7 +7,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"net/netip"
 	"os"
 	"os/signal"
 	"regexp"
@@ -20,6 +19,7 @@ import (
 
 	"github.com/fujiezee/knotwire/internal/client"
 	"github.com/fujiezee/knotwire/internal/engine"
+	"github.com/fujiezee/knotwire/internal/transport"
 )
 
 const usage = `Usage: knotwire <command> [flags]
@@ -61,11 +61,12 @@ func run(ctx context.Context, cmd string, args []string) error {
 		return nil
 	case "up":
 		port := fs.Uint("port", 47810, "UDP port for WireGuard")
+		relayOnly := fs.Bool("relay-only", false, "never connect directly")
 		fs.Parse(args)
 		if *port > 65535 {
 			return errors.New("invalid port")
 		}
-		return up(ctx, *path, uint16(*port))
+		return up(ctx, *path, uint16(*port), *relayOnly)
 	case "status":
 		fs.Parse(args)
 		return status(ctx, *path)
@@ -73,7 +74,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 	return fmt.Errorf("unknown command %q", cmd)
 }
 
-func up(ctx context.Context, path string, port uint16) error {
+func up(ctx context.Context, path string, port uint16, relayOnly bool) error {
 	s, err := client.Load(path)
 	if err != nil {
 		return err
@@ -97,7 +98,9 @@ func up(ctx context.Context, path string, port uint16) error {
 		t.Close()
 		return err
 	}
-	e, err := engine.New(t, s.PrivateKey, port, s.Network, s.Address)
+	e, err := engine.New(t, s.PrivateKey, port, s.Network, s.Address, transport.Config{
+		Server: api.Host(), DialRelay: api.DialRelay, RelayOnly: relayOnly,
+	})
 	if err != nil {
 		return err
 	}
@@ -116,7 +119,7 @@ func up(ctx context.Context, path string, port uint16) error {
 		case <-ctx.Done():
 		}
 	}()
-	err = client.Run(ctx, api, e, 5*time.Second, func() []netip.AddrPort { return engine.Endpoints(e.Port()) })
+	err = client.Run(ctx, api, e, 5*time.Second, e.Endpoints)
 	if err == nil && !errors.Is(context.Cause(ctx), context.Canceled) {
 		err = context.Cause(ctx)
 	}

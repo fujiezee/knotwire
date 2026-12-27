@@ -2,8 +2,8 @@
 
 A self-hosted private network for your own devices, built on WireGuard.
 
-> **Status: early development.** Devices on one local network can connect. There is no
-> release and no security review yet, so do not rely on it to protect a network.
+> **Status: early development.** Devices can connect across networks. There is no release and
+> no security review yet, so do not rely on it to protect a network.
 
 ## Goals
 
@@ -37,15 +37,18 @@ sudo bin/knotwire up
 
 `knotwire status` lists the devices. `knotwire-server remove <name>` cuts one off.
 
-The server needs TCP port 8440. Devices use UDP port 47810.
+Devices connect directly when their routers allow it, and through the server otherwise. The log
+of `knotwire up` shows which. Use `knotwire up --relay-only` to test the relay.
+
+To connect devices on different networks, run the server on a machine with a public address and
+open port 8440 for both TCP and UDP. Devices use UDP port 47810 and need no open ports.
 
 ## Components
 
 | Component | Role | State |
 |---|---|---|
-| `knotwire` | Client: joins a network and runs the tunnel | Works on one local network |
-| `knotwire-server` | Coordination server: devices, public keys, addresses | Works |
-| Relay | Forwards encrypted packets when a direct connection fails | Planned |
+| `knotwire` | Client: joins a network and runs the tunnel | Works |
+| `knotwire-server` | Coordination server and relay | Works |
 
 See [docs/design.md](docs/design.md) for the design and milestones.
 

@@ -1,0 +1,7 @@
+{
+  "schemaVersion": 1,
+  "feature": "002-nat-traversal",
+  "featureDirectory": ".norm/specs/002-nat-traversal",
+  "branch": "feat/m2-nat-traversal",
+  "source": "norm-do"
+}

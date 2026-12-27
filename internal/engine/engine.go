@@ -3,6 +3,7 @@ package engine
 
 import (
 	"bufio"
+	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
@@ -14,11 +15,11 @@ import (
 	"strings"
 	"time"
 
-	"golang.zx2c4.com/wireguard/conn"
 	"golang.zx2c4.com/wireguard/device"
 	"golang.zx2c4.com/wireguard/tun"
 
 	"github.com/fujiezee/knotwire/internal/proto"
+	"github.com/fujiezee/knotwire/internal/transport"
 )
 
 const (
@@ -28,40 +29,43 @@ const (
 	keepalive = 25
 	// A live session renews its handshake well within this time.
 	handshakeFresh = 3 * time.Minute
-	// How long one address is tried before the next.
-	endpointTry = 10 * time.Second
 )
 
 type peer struct {
-	name      string
-	address   netip.Addr
-	endpoints []netip.AddrPort
-	current   int
-	since     time.Time
-	connected bool
+	name    string
+	address netip.Addr
+	state   string
 }
 
 type Engine struct {
 	dev     *device.Device
+	net     *transport.Transport
 	network netip.Prefix
 	self    netip.Addr
 	port    uint16
-	peers   map[string]*peer // by hex public key
-	local   func() []netip.Prefix
+	peers   map[transport.Key]*peer
 }
 
 // New starts a tunnel on t. Port 0 picks a free one. The engine owns t from here on.
-func New(t tun.Device, privateKey string, port uint16, network netip.Prefix, self netip.Addr) (*Engine, error) {
-	key, err := base64.StdEncoding.DecodeString(privateKey)
-	if err != nil || len(key) != 32 {
+func New(t tun.Device, privateKey string, port uint16, network netip.Prefix, self netip.Addr, cfg transport.Config) (*Engine, error) {
+	raw, err := base64.StdEncoding.DecodeString(privateKey)
+	if err != nil {
 		t.Close()
 		return nil, errors.New("invalid private key")
 	}
-	e := &Engine{
-		dev:     device.NewDevice(t, conn.NewDefaultBind(), device.NewLogger(device.LogLevelError, "wireguard: ")),
-		network: network, self: self, peers: map[string]*peer{}, local: LocalPrefixes,
+	key, err := ecdh.X25519().NewPrivateKey(raw)
+	if err != nil {
+		t.Close()
+		return nil, errors.New("invalid private key")
 	}
-	if err := e.dev.IpcSet(fmt.Sprintf("private_key=%s\nlisten_port=%d\n", hex.EncodeToString(key), port)); err != nil {
+	tr := transport.New(key, cfg)
+	e := &Engine{
+		dev: device.NewDevice(t, tr, device.NewLogger(device.LogLevelError, "wireguard: ")),
+		net: tr, network: network, self: self, peers: map[transport.Key]*peer{},
+	}
+	// The transport chooses paths, so WireGuard must not replace a peer's endpoint itself.
+	e.dev.DisableSomeRoamingForBrokenMobileSemantics()
+	if err := e.dev.IpcSet(fmt.Sprintf("private_key=%x\nlisten_port=%d\n", raw, port)); err != nil {
 		e.Close()
 		return nil, err
 	}
@@ -79,14 +83,31 @@ func New(t tun.Device, privateKey string, port uint16, network netip.Prefix, sel
 		e.Close()
 		return nil, errors.Join(errors.New("cannot open the WireGuard port"), err)
 	}
+	tr.Start()
 	return e, nil
 }
 
-func (e *Engine) Close()       { e.dev.Close() }
-func (e *Engine) Port() uint16 { return e.port }
+func (e *Engine) Close() {
+	e.net.Stop()
+	e.dev.Close()
+}
+
+func (e *Engine) Port() uint16                    { return e.port }
+func (e *Engine) Transport() *transport.Transport { return e.net }
 
 // Wait is closed when the tunnel stops by itself, for example if its interface disappears.
 func (e *Engine) Wait() <-chan struct{} { return e.dev.Wait() }
+
+// Endpoints returns the addresses other devices can try to reach this one on.
+func (e *Engine) Endpoints() []netip.AddrPort {
+	out := e.net.Public()
+	for _, p := range LocalPrefixes() {
+		if a := netip.AddrPortFrom(p.Addr(), e.port); !slices.Contains(out, a) {
+			out = append(out, a)
+		}
+	}
+	return out[:min(len(out), proto.MaxEndpoints)]
+}
 
 // each walks WireGuard's status as (peer public key, field, value).
 func (e *Engine) each(f func(key, field, value string)) error {
@@ -108,6 +129,52 @@ func (e *Engine) each(f func(key, field, value string)) error {
 // Apply makes the tunnel's peers match the server's list. The server is not trusted with
 // routing: each peer gets exactly one address, inside the network.
 func (e *Engine) Apply(list []proto.Peer) error {
+	want := map[transport.Key]proto.Peer{}
+	addrs := map[transport.Key][]netip.AddrPort{}
+	used := map[netip.Addr]bool{e.self: true}
+	for _, p := range list {
+		raw, err := proto.ParsePublicKey(p.PublicKey)
+		if err != nil || used[p.Address] || !e.network.Contains(p.Address) || addrs[transport.Key(raw)] != nil {
+			log.Printf("ignoring peer %q: invalid key or address", p.Name)
+			continue
+		}
+		used[p.Address] = true
+		want[transport.Key(raw)] = p
+		addrs[transport.Key(raw)] = usable(p.Endpoints, e.network)
+	}
+
+	var cfg strings.Builder
+	// Removals go first, so an address can move from one key to another.
+	for key, old := range e.peers {
+		if n, ok := want[key]; !ok || n.Address != old.address {
+			fmt.Fprintf(&cfg, "public_key=%x\nremove=true\n", key[:])
+			delete(e.peers, key)
+			log.Printf("%s removed", old.name)
+		}
+	}
+	for key, n := range want {
+		if p := e.peers[key]; p != nil {
+			p.name = n.Name
+			continue
+		}
+		e.peers[key] = &peer{name: n.Name, address: n.Address}
+		fmt.Fprintf(&cfg, "public_key=%x\nendpoint=%x\nreplace_allowed_ips=true\nallowed_ip=%s/32\npersistent_keepalive_interval=%d\n",
+			key[:], key[:], n.Address, keepalive)
+	}
+	// Tell the transport first: WireGuard sends to new peers at once.
+	if err := e.net.SetPeers(addrs); err != nil {
+		log.Printf("ignoring peer: %v", err)
+	}
+	if cfg.Len() > 0 {
+		if err := e.dev.IpcSet(cfg.String()); err != nil {
+			return err
+		}
+	}
+	return e.report()
+}
+
+// report logs changes in how each peer is reached, and calls peers that do not answer.
+func (e *Engine) report() error {
 	shaken := map[string]time.Time{}
 	err := e.each(func(key, k, v string) {
 		if k == "last_handshake_time_sec" {
@@ -119,86 +186,25 @@ func (e *Engine) Apply(list []proto.Peer) error {
 	if err != nil {
 		return err
 	}
-
-	want := map[string]*peer{}
-	used := map[netip.Addr]bool{e.self: true}
-	var local []netip.Prefix
-	for _, p := range list {
-		raw, err := proto.ParsePublicKey(p.PublicKey)
-		key := hex.EncodeToString(raw)
-		if err != nil || want[key] != nil || used[p.Address] || !e.network.Contains(p.Address) {
-			log.Printf("ignoring peer %q: invalid key or address", p.Name)
-			continue
-		}
-		used[p.Address] = true
-		if local == nil {
-			local = e.local()
-		}
-		want[key] = &peer{name: p.Name, address: p.Address, endpoints: order(p.Endpoints, e.network, local)}
-	}
-
-	var cfg strings.Builder
-	// Removals go first, so an address can move from one key to another.
-	for key, old := range e.peers {
-		if n := want[key]; n == nil || n.address != old.address {
-			fmt.Fprintf(&cfg, "public_key=%s\nremove=true\n", key)
-			delete(e.peers, key)
-			log.Printf("%s removed", old.name)
-		}
-	}
-	now := time.Now()
-	var stale []string
-	for key, n := range want {
-		p := e.peers[key]
-		if p == nil {
-			n.since = now
-			e.peers[key] = n
-			fmt.Fprintf(&cfg, "public_key=%s\nreplace_allowed_ips=true\nallowed_ip=%s/32\n", key, n.address)
-			// Without an endpoint, keepalives would only fill the log with errors.
-			if len(n.endpoints) > 0 {
-				fmt.Fprintf(&cfg, "endpoint=%s\npersistent_keepalive_interval=%d\n", n.endpoints[0], keepalive)
-			}
-			continue
-		}
-		p.name = n.name
-		connected := now.Sub(shaken[key]) < handshakeFresh
-		if connected != p.connected {
-			p.connected = connected
-			log.Printf("%s (%s) %s", p.name, p.address, map[bool]string{true: "connected", false: "disconnected"}[connected])
-			if connected {
-				fmt.Fprintf(&cfg, "public_key=%s\nupdate_only=true\npersistent_keepalive_interval=%d\n", key, keepalive)
+	for key, p := range e.peers {
+		state := "disconnected"
+		if time.Since(shaken[hex.EncodeToString(key[:])]) < handshakeFresh {
+			switch path := e.net.Path(key); path {
+			case "":
+			case "relay":
+				state = "connected through the relay"
+			default:
+				state = "connected directly to " + path
 			}
 		}
-		if connected {
-			p.since = now
-			p.endpoints, p.current = n.endpoints, 0
-			continue
+		if state != p.state && (p.state != "" || state != "disconnected") {
+			log.Printf("%s (%s) %s", p.name, p.address, state)
 		}
-		next := p.current
-		if !slices.Equal(p.endpoints, n.endpoints) {
-			p.endpoints, next = n.endpoints, 0
-			p.since = time.Time{}
-		} else if len(p.endpoints) > 0 && now.Sub(p.since) >= endpointTry {
-			next = (p.current + 1) % len(p.endpoints)
-		}
-		if len(p.endpoints) > 0 && now.Sub(p.since) >= endpointTry {
-			p.current, p.since = next, now
-			fmt.Fprintf(&cfg, "public_key=%s\nupdate_only=true\nendpoint=%s\npersistent_keepalive_interval=%d\n",
-				key, p.endpoints[next], keepalive)
-		}
-		stale = append(stale, key)
-	}
-	if cfg.Len() > 0 {
-		if err := e.dev.IpcSet(cfg.String()); err != nil {
-			return err
-		}
-	}
-	// WireGuard gives up on silent peers after a while; keep trying until they answer.
-	for _, key := range stale {
-		var pk device.NoisePublicKey
-		if pk.FromHex(key) == nil {
-			if p := e.dev.LookupPeer(pk); p != nil && len(e.peers[key].endpoints) > 0 {
-				p.SendHandshakeInitiation(false)
+		p.state = state
+		// WireGuard gives up on silent peers after a while; keep trying until they answer.
+		if state == "disconnected" && e.net.Path(key) != "" {
+			if d := e.dev.LookupPeer(device.NoisePublicKey(key)); d != nil {
+				d.SendHandshakeInitiation(false)
 			}
 		}
 	}

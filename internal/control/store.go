@@ -255,6 +255,20 @@ func (s *Store) peers(token string, record bool, endpoints []netip.AddrPort) (pe
 	return peers, err
 }
 
+// Authenticate returns the public key of the device that owns token.
+func (s *Store) Authenticate(token string) (publicKey string, err error) {
+	h := hash(token)
+	err = s.view(func(st *state) error {
+		i := slices.IndexFunc(st.Devices, func(d Device) bool { return sameHash(d.TokenHash, h) })
+		if i < 0 {
+			return ErrNotFound
+		}
+		publicKey = st.Devices[i].PublicKey
+		return nil
+	})
+	return publicKey, err
+}
+
 func (s *Store) Devices() (out []proto.Peer, err error) {
 	err = s.view(func(st *state) error {
 		for _, d := range st.Devices {

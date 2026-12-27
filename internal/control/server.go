@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/fujiezee/knotwire/internal/proto"
+	"github.com/fujiezee/knotwire/internal/relay"
 )
 
 const maxBody = 16 << 10
@@ -109,6 +110,17 @@ func Handler(s *Store) http.Handler {
 		peers, err := s.Peers(bearer(r))
 		reply(w, proto.SyncResponse{Peers: peers}, err)
 	})
+	mux.Handle("GET "+relay.Path, relay.NewServer(func(r *http.Request) (relay.Key, error) {
+		text, err := s.Authenticate(bearer(r))
+		if err != nil {
+			return relay.Key{}, err
+		}
+		b, err := proto.ParsePublicKey(text)
+		if err != nil {
+			return relay.Key{}, err
+		}
+		return relay.Key(b), nil
+	}))
 	return mux
 }
 
