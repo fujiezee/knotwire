@@ -13,8 +13,10 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"syscall"
 
 	"github.com/fujiezee/knotwire/internal/control"
+	"github.com/fujiezee/knotwire/internal/engine"
 	"github.com/fujiezee/knotwire/internal/proto"
 )
 
@@ -27,6 +29,9 @@ type State struct {
 	Name        string       `json:"name"`
 	Address     netip.Addr   `json:"address"`
 	Network     netip.Prefix `json:"network"`
+
+	Offers       []netip.Prefix `json:"offers,omitempty"`
+	AcceptRoutes bool           `json:"accept_routes,omitempty"`
 }
 
 // DefaultPath is in the home folder of the person who runs the command, also under sudo.
@@ -110,9 +115,33 @@ func Join(ctx context.Context, path, server, name, joinKey string) (*State, erro
 	if err := s.check(); err != nil {
 		return nil, err
 	}
+	return s, s.save(path)
+}
+
+// Save writes changed settings. A running client picks them up by itself.
+func (s *State) Save(path string) error {
+	old, err := os.Stat(path)
+	if err != nil {
+		return err
+	}
+	if err := s.save(path); err != nil {
+		return err
+	}
+	// With sudo the file must still belong to the person who joined.
+	if o, ok := old.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 {
+		return os.Lchown(path, int(o.Uid), int(o.Gid))
+	}
+	return nil
+}
+
+func (s *State) save(path string) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
-		return nil, err
+		return err
 	}
-	return s, control.WriteFile(path, b)
+	return control.WriteFile(path, b)
+}
+
+func (s *State) Settings() engine.Settings {
+	return engine.Settings{Offers: s.Offers, AcceptRoutes: s.AcceptRoutes}
 }

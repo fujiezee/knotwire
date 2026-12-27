@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/fujiezee/knotwire/internal/proto"
@@ -26,13 +27,20 @@ import (
 var ErrRejected = errors.New("the server rejected this device")
 
 type API struct {
-	base  string
-	token string
-	tls   *tls.Config
-	http  *http.Client
+	base   string
+	token  string
+	tls    *tls.Config
+	http   *http.Client
+	remote atomic.Value // netip.Addr
 }
 
 // Host is the server's host and port, which also answers STUN over UDP.
+// Addr is the address the server was last reached at.
+func (a *API) Addr() netip.Addr {
+	addr, _ := a.remote.Load().(netip.Addr)
+	return addr
+}
+
 func (a *API) Host() string { return strings.TrimPrefix(a.base, "https://") }
 
 // DialRelay opens a connection to the relay on the server.
@@ -91,11 +99,22 @@ func NewAPI(server string, fingerprint [sha256.Size]byte, token string) (*API, e
 			return nil
 		},
 	}
-	return &API{base: "https://" + u.Host, token: token, tls: conf, http: &http.Client{
+	a := &API{base: "https://" + u.Host, token: token, tls: conf}
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		c, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		if err == nil {
+			if ap, err := netip.ParseAddrPort(c.RemoteAddr().String()); err == nil {
+				a.remote.Store(ap.Addr().Unmap())
+			}
+		}
+		return c, err
+	}
+	a.http = &http.Client{
 		Timeout: 10 * time.Second,
 		// No proxy: the server is reached directly, often on the local network.
-		Transport: &http.Transport{TLSClientConfig: conf, IdleConnTimeout: 90 * time.Second},
-	}}, nil
+		Transport: &http.Transport{TLSClientConfig: conf, IdleConnTimeout: 90 * time.Second, DialContext: dial},
+	}
+	return a, nil
 }
 
 func (a *API) call(ctx context.Context, method, path string, in, out any) error {
@@ -128,12 +147,10 @@ func (a *API) Join(ctx context.Context, req proto.JoinRequest) (r proto.JoinResp
 	return r, a.call(ctx, http.MethodPost, proto.PathJoin, req, &r)
 }
 
-func (a *API) Sync(ctx context.Context, endpoints []netip.AddrPort) (r proto.SyncResponse, err error) {
-	return r, a.call(ctx, http.MethodPost, proto.PathSync, proto.SyncRequest{Endpoints: endpoints, Filters: true}, &r)
+func (a *API) Sync(ctx context.Context, endpoints []netip.AddrPort, offers []netip.Prefix) (r proto.SyncResponse, err error) {
+	return r, a.call(ctx, http.MethodPost, proto.PathSync, proto.SyncRequest{Endpoints: endpoints, Filters: true, Offers: offers}, &r)
 }
 
-func (a *API) Peers(ctx context.Context) ([]proto.Peer, error) {
-	var r proto.SyncResponse
-	err := a.call(ctx, http.MethodGet, proto.PathSync, nil, &r)
-	return r.Peers, err
+func (a *API) Peers(ctx context.Context) (r proto.SyncResponse, err error) {
+	return r, a.call(ctx, http.MethodGet, proto.PathSync, nil, &r)
 }

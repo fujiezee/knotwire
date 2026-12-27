@@ -55,6 +55,19 @@ bin/knotwire-server rules             # shows the rules and their numbers
 
 A rule works in one direction; answers get through. Changes take a few seconds.
 
+One device can give the others access to the local network it is on. Machines there need no
+changes:
+
+```bash
+bin/knotwire offer 192.168.5.0/24                          # on the device in that network
+bin/knotwire-server approve office-mac 192.168.5.0/24      # on the server
+bin/knotwire accept-routes on                              # on each device that needs it
+```
+
+If the device file belongs to root, use `sudo` for `offer` and `accept-routes`. This carries TCP
+and UDP, but not ping. Without restrictions, every device may use an approved network. With
+them, add rules such as `allow laptop 192.168.5.10/32 tcp/22`.
+
 Devices connect directly when their routers allow it, and through the server otherwise. The log
 of `knotwire up` shows which. The service logs to `/var/log/knotwire.log` on macOS and to
 `journalctl -u knotwire` on Linux. Use `knotwire up --relay-only` to test the relay.

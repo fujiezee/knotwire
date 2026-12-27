@@ -7,7 +7,7 @@ set -euo pipefail
 
 BIN=$(realpath "${1:?usage: test/nat.sh <folder with the binaries>}")
 WORK=$(mktemp -d)
-NS="kw-srv kw-nat-a kw-nat-b kw-dev-a kw-dev-b"
+NS="kw-srv kw-nat-a kw-nat-b kw-dev-a kw-dev-b kw-lan"
 
 cleanup() {
 	pkill -f "$BIN/knotwire" || true
@@ -154,5 +154,49 @@ if from_b; then fail "the rule works in both directions"; fi
 if ip netns exec kw-dev-b ping -c 1 -W 2 10.77.0.1 >/dev/null; then fail "ping in the other direction"; fi
 rules disallow 1
 wait_for 15 "port 80 to be blocked" not from_a 80
+
+echo "== A network behind a device"
+# kw-lan is behind dev-b, has no route to the tunnel, and only answers its own network.
+rules restrict off
+ip link add lan2 netns kw-dev-b type veth peer name eth0 netns kw-lan
+ip -n kw-dev-b addr add 192.168.50.1/24 dev lan2
+ip -n kw-dev-b link set lan2 up
+ip -n kw-lan addr add 192.168.50.10/24 dev eth0
+ip -n kw-lan link set eth0 up
+head -c 20000000 /dev/urandom >"$WORK/www/file"
+ip netns exec kw-lan python3 -m http.server 80 --bind 192.168.50.10 --directory "$WORK/www" >/dev/null 2>&1 &
+cat >"$WORK/udp.py" <<'EOF'
+import socket, sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+if sys.argv[1] == "serve":
+    s.bind(("192.168.50.10", 7))
+    while True:
+        b, a = s.recvfrom(9000)
+        s.sendto(b, a)
+s.settimeout(3)
+b = bytes(range(250)) * int(sys.argv[2])
+s.sendto(b, ("192.168.50.10", 7))
+sys.exit(s.recv(9000) != b)
+EOF
+ip netns exec kw-lan python3 "$WORK/udp.py" serve &
+lan() { ip netns exec kw-dev-a curl -sf -m "${1:-3}" -o "$WORK/got" http://192.168.50.10/file; }
+device() { "$BIN/knotwire" "$2" --state "$WORK/$1/device.json" "${@:3}" >/dev/null 2>&1 || true; }
+approved() { "$BIN/knotwire-server" approve --data "$WORK/server" b 192.168.50.0/24; }
+routed() { ip -n kw-dev-a route show 192.168.50.0/24 | grep -q knotwire0; }
+wait_for 10 "web server on the local network" ip netns exec kw-dev-b curl -sf -r 0-0 http://192.168.50.10/file
+device a accept-routes on
+device b offer 192.168.50.0/24
+wait_for 15 "the offer" approved
+wait_for 15 "the route" routed
+lan 30 && cmp "$WORK/got" "$WORK/www/file" || fail "download from the local network"
+for n in 1 20; do # 20: larger than the MTU, so it travels in fragments
+	ip netns exec kw-dev-a python3 "$WORK/udp.py" ask $n || fail "UDP with $((n * 250)) bytes"
+done
+rules allow a 192.168.50.10/32 udp/7
+rules restrict on
+wait_for 15 "the web server to be blocked" not lan
+ip netns exec kw-dev-a python3 "$WORK/udp.py" ask 1 || fail "the rule does not let UDP through"
+device a accept-routes off
+wait_for 15 "the route to end" not routed
 
 echo "PASS"

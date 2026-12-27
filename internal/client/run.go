@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"net/netip"
 	"time"
 
 	"github.com/fujiezee/knotwire/internal/engine"
@@ -12,12 +11,13 @@ import (
 
 // Run keeps the tunnel's peers in step with the server until ctx ends or the device is
 // removed. Existing connections keep working while the server is unreachable.
-func Run(ctx context.Context, api *API, e *engine.Engine, every time.Duration, endpoints func() []netip.AddrPort) error {
+func Run(ctx context.Context, api *API, e *engine.Engine, every time.Duration, settings func() engine.Settings) error {
 	t := time.NewTicker(every)
 	defer t.Stop()
 	online := true
 	for {
-		resp, err := api.Sync(ctx, endpoints())
+		s := settings()
+		resp, err := api.Sync(ctx, e.Endpoints(), s.Offers)
 		switch {
 		case ctx.Err() != nil:
 			return nil
@@ -33,7 +33,7 @@ func Run(ctx context.Context, api *API, e *engine.Engine, every time.Duration, e
 				log.Print("server reachable again")
 			}
 			online = true
-			if err := e.Apply(resp); err != nil {
+			if err := e.Apply(resp, s); err != nil {
 				return err
 			}
 		}

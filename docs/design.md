@@ -1,6 +1,7 @@
 # Design
 
-Milestones M1 and M2, and the access rules of M3, are implemented. The rest is a proposal.
+Milestones M1 and M2, the access rules of M3 and the subnet routes of M4 are implemented. The
+rest is a proposal.
 
 ## Principles
 
@@ -44,8 +45,8 @@ A join key contains a one-time secret and the fingerprint of the server's TLS ce
 client checks the fingerprint before it sends the secret, so nobody on the local network can
 pose as the server. The server stores only hashes of join keys and device tokens.
 
-Clients do not let the server control routing. They accept private IPv4 ranges only, and one
-address inside the network for each peer.
+Clients do not let the server control routing. They accept private IPv4 ranges only, one address
+inside the network for each peer, and networks behind peers only if the user turned that on.
 
 The coordination server decides which public keys belong to the network. A compromised server
 could therefore add a hostile device, although it could not decrypt traffic between existing
@@ -67,9 +68,30 @@ are off until the owner turns restrictions on.
 - Pings pass between devices that have any rule in that direction.
 - Clients report that they enforce rules. While restrictions are on, one that does not gets no
   peers, instead of silently accepting everything.
-- With or without restrictions, a device drops packets that are not addressed to itself.
+- With or without restrictions, a device drops packets that are neither for itself nor for a
+  network it forwards to.
 
 The rules come from the coordination server, so they do not protect against a compromised one.
+
+## Subnet routes
+
+A gateway offers a network, the owner approves it on the server, and each device decides whether
+to accept such routes. All three are needed.
+
+The gateway does not route packets. It ends each TCP connection or UDP exchange in a userspace
+network stack and opens a new one from itself. System forwarding, firewall and NAT settings stay
+as they are, it works the same on macOS and Linux, and machines on the network see the gateway as
+the sender. They cannot open connections to devices.
+
+A device does not accept a route that
+
+- is not a private IPv4 network, or overlaps the Knotwire network;
+- overlaps a network it is on itself, so a laptop in the office uses the office network;
+- contains the address of the coordination server, whose connection would then depend on the
+  tunnel it maintains.
+
+It also stops using peer addresses inside an accepted network as direct paths, because the tunnel
+would then run through itself.
 
 ## Milestones
 

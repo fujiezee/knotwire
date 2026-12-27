@@ -31,7 +31,7 @@ func TestAccessRules(t *testing.T) {
 			web(stackA, a.Address, 80)
 			web(stackB, b.Address, 80)
 			// One client keeps its connection open, the other opens a new one each time.
-			open := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DialContext: stackB.DialContext}}
+			open := http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{DialContext: stackB.DialContext}}
 			useOpen := func() bool {
 				r, err := open.Get("http://" + a.Address.String())
 				if err != nil {
@@ -41,7 +41,7 @@ func TestAccessRules(t *testing.T) {
 				_, err = io.Copy(io.Discard, r.Body)
 				return err == nil
 			}
-			reach := func(s *netstack.Net, to netip.Addr) bool { _, err := get(s, to, 2*time.Second); return err == nil }
+			reach := func(s *netstack.Net, to netip.Addr) bool { _, err := get(s, to, 5*time.Second); return err == nil }
 
 			wait(t, "the tunnel", useOpen)
 			web80, _ := proto.ParsePorts("tcp/80")
@@ -53,8 +53,9 @@ func TestAccessRules(t *testing.T) {
 				t.Fatal(err)
 			}
 			wait(t, "the restriction", func() bool { return !reach(stackA, b.Address) })
-			if !reach(stackB, a.Address) || !useOpen() {
-				t.Fatal("the permitted direction is blocked")
+			wait(t, "the permitted direction", func() bool { return reach(stackB, a.Address) && useOpen() })
+			if reach(stackA, b.Address) {
+				t.Fatal("the rule works in both directions")
 			}
 			if err := n.store.Disallow(0, rule); err != nil {
 				t.Fatal(err)

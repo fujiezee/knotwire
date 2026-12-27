@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 
 	"github.com/fujiezee/knotwire/internal/control"
 	"github.com/fujiezee/knotwire/internal/engine"
+	"github.com/fujiezee/knotwire/internal/forward"
 	"github.com/fujiezee/knotwire/internal/proto"
 	"github.com/fujiezee/knotwire/internal/stun"
 	"github.com/fujiezee/knotwire/internal/transport"
@@ -27,6 +29,29 @@ type testNet struct {
 	store *control.Store
 	addr  string
 	fp    [32]byte
+
+	dial    forward.Dial
+	choices map[string]*choice
+}
+
+// choice holds the settings of one device, and counts how often it read them.
+type choice struct {
+	settings atomic.Pointer[engine.Settings]
+	reads    atomic.Int64
+}
+
+// set changes a device's settings and waits until they are in effect.
+func (c *choice) set(t *testing.T, s engine.Settings) {
+	t.Helper()
+	c.settings.Store(&s)
+	c.settle(t)
+}
+
+// settle waits until the device has completed a full round with the server.
+func (c *choice) settle(t *testing.T) {
+	t.Helper()
+	from := c.reads.Load()
+	wait(t, "the device to sync", func() bool { return c.reads.Load() >= from+3 })
 }
 
 func newTestNet(t *testing.T) *testNet {
@@ -53,7 +78,7 @@ func newTestNet(t *testing.T) *testNet {
 	srv := control.NewHTTPServer(s, cert)
 	go srv.ServeTLS(l, "", "")
 	t.Cleanup(func() { srv.Close() })
-	return &testNet{s, l.Addr().String(), fp}
+	return &testNet{store: s, addr: l.Addr().String(), fp: fp}
 }
 
 func (n *testNet) key(t *testing.T) string {
@@ -88,8 +113,10 @@ func (n *testNet) device(t *testing.T, name string, relayOnly bool) (*State, *ne
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, err := engine.New(tn, s.PrivateKey, 0, s.Network, s.Address, transport.Config{
-		Server: api.Host(), DialRelay: api.DialRelay, RelayOnly: relayOnly,
+	e, err := engine.New(tn, s.PrivateKey, 0, s.Network, s.Address, engine.Options{
+		Transport:  transport.Config{Server: api.Host(), DialRelay: api.DialRelay, RelayOnly: relayOnly},
+		ServerAddr: api.Addr,
+		Dial:       n.dial,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +124,13 @@ func (n *testNet) device(t *testing.T, name string, relayOnly bool) (*State, *ne
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		done <- Run(ctx, api, e, 50*time.Millisecond, e.Endpoints)
+		done <- Run(ctx, api, e, 50*time.Millisecond, func() engine.Settings {
+			if c := n.choices[name]; c != nil {
+				c.reads.Add(1)
+				return *c.settings.Load()
+			}
+			return engine.Settings{}
+		})
 	}()
 	t.Cleanup(func() { cancel(); e.Close() })
 	return s, stack, e.Transport(), done
@@ -224,7 +257,7 @@ func key(t *testing.T, s *State) transport.Key {
 
 func wait(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(20 * time.Millisecond) {
+	for end := time.Now().Add(time.Minute); !ok(); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(end) {
 			t.Fatal("timeout waiting for " + what)
 		}

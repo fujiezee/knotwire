@@ -12,7 +12,6 @@ import (
 	"golang.zx2c4.com/wireguard/tun/netstack"
 
 	"github.com/fujiezee/knotwire/internal/proto"
-	"github.com/fujiezee/knotwire/internal/transport"
 )
 
 func TestApplyIgnoresHostilePeers(t *testing.T) {
@@ -23,7 +22,7 @@ func TestApplyIgnoresHostilePeers(t *testing.T) {
 	}
 	key := func() *ecdh.PrivateKey { k, _ := ecdh.X25519().GenerateKey(rand.Reader); return k }
 	pub := func() string { return base64.StdEncoding.EncodeToString(key().PublicKey().Bytes()) }
-	e, err := New(tn, base64.StdEncoding.EncodeToString(key().Bytes()), 0, network, self, transport.Config{})
+	e, err := New(tn, base64.StdEncoding.EncodeToString(key().Bytes()), 0, network, self, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,7 +45,7 @@ func TestApplyIgnoresHostilePeers(t *testing.T) {
 		return out
 	}
 	for range 2 { // the second pass must change nothing
-		if err := e.Apply(proto.SyncResponse{Peers: list}); err != nil {
+		if err := e.Apply(proto.SyncResponse{Peers: list}, Settings{}); err != nil {
 			t.Fatal(err)
 		}
 		if got := allowed(); !slices.Equal(got, []string{"10.77.0.2/32"}) {
@@ -54,12 +53,12 @@ func TestApplyIgnoresHostilePeers(t *testing.T) {
 		}
 	}
 	good.Address = netip.MustParseAddr("10.77.0.3")
-	e.Apply(proto.SyncResponse{Peers: []proto.Peer{good}})
-	e.Apply(proto.SyncResponse{Peers: []proto.Peer{good}})
+	e.Apply(proto.SyncResponse{Peers: []proto.Peer{good}}, Settings{})
+	e.Apply(proto.SyncResponse{Peers: []proto.Peer{good}}, Settings{})
 	if got := allowed(); !slices.Equal(got, []string{"10.77.0.3/32"}) {
 		t.Fatalf("after move: %v", got)
 	}
-	e.Apply(proto.SyncResponse{})
+	e.Apply(proto.SyncResponse{}, Settings{})
 	if got := allowed(); got != nil {
 		t.Fatalf("after removal: %v", got)
 	}
