@@ -5,4 +5,4 @@
 - [x] Engine: WireGuard device, endpoint choice, routes
 - [x] Automated tests, including a tunnel between two clients
 - [x] README usage and design update
-- [ ] Check on two real Macs (ping, SSH, Tailscale unaffected)
+- [x] Check on two real Macs (ping, SSH, Tailscale unaffected)

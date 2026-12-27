@@ -52,6 +52,22 @@ func TestApplyIgnoresHostilePeers(t *testing.T) {
 			t.Fatalf("allowed: %s", strings.Join(got, " "))
 		}
 	}
+	field := func(name string) (out string) {
+		e.each(func(_, k, v string) {
+			if k == name {
+				out = v
+			}
+		})
+		return out
+	}
+	if got := field("persistent_keepalive_interval"); got != "0" {
+		t.Fatalf("keepalive %s before the peer has an endpoint", got)
+	}
+	good.Endpoints = []netip.AddrPort{netip.MustParseAddrPort("127.0.0.1:9")}
+	e.Apply([]proto.Peer{good})
+	if ep, ka := field("endpoint"), field("persistent_keepalive_interval"); ep != "127.0.0.1:9" || ka != "25" {
+		t.Fatalf("endpoint %q, keepalive %s", ep, ka)
+	}
 	good.Address = netip.MustParseAddr("10.77.0.3")
 	e.Apply([]proto.Peer{good})
 	e.Apply([]proto.Peer{good})

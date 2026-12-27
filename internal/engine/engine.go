@@ -154,10 +154,10 @@ func (e *Engine) Apply(list []proto.Peer) error {
 			n.since = now
 			e.peers[key] = n
 			fmt.Fprintf(&cfg, "public_key=%s\nreplace_allowed_ips=true\nallowed_ip=%s/32\n", key, n.address)
+			// Without an endpoint, keepalives would only fill the log with errors.
 			if len(n.endpoints) > 0 {
-				fmt.Fprintf(&cfg, "endpoint=%s\n", n.endpoints[0])
+				fmt.Fprintf(&cfg, "endpoint=%s\npersistent_keepalive_interval=%d\n", n.endpoints[0], keepalive)
 			}
-			fmt.Fprintf(&cfg, "persistent_keepalive_interval=%d\n", keepalive)
 			continue
 		}
 		p.name = n.name
@@ -165,6 +165,9 @@ func (e *Engine) Apply(list []proto.Peer) error {
 		if connected != p.connected {
 			p.connected = connected
 			log.Printf("%s (%s) %s", p.name, p.address, map[bool]string{true: "connected", false: "disconnected"}[connected])
+			if connected {
+				fmt.Fprintf(&cfg, "public_key=%s\nupdate_only=true\npersistent_keepalive_interval=%d\n", key, keepalive)
+			}
 		}
 		if connected {
 			p.since = now
@@ -180,7 +183,8 @@ func (e *Engine) Apply(list []proto.Peer) error {
 		}
 		if len(p.endpoints) > 0 && now.Sub(p.since) >= endpointTry {
 			p.current, p.since = next, now
-			fmt.Fprintf(&cfg, "public_key=%s\nupdate_only=true\nendpoint=%s\n", key, p.endpoints[next])
+			fmt.Fprintf(&cfg, "public_key=%s\nupdate_only=true\nendpoint=%s\npersistent_keepalive_interval=%d\n",
+				key, p.endpoints[next], keepalive)
 		}
 		stale = append(stale, key)
 	}

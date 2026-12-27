@@ -1,0 +1,9 @@
+{
+  "status": "accepted",
+  "verification": [
+    "go vet and go test -race pass on macOS; Linux is vetted but not run",
+    "Two Macs on one LAN: ping without loss, SSH and a verified 100 MB transfer through the tunnel",
+    "Tunnel throughput matches the plain LAN over Wi-Fi (about 7 MB/s)",
+    "Tailscale and internet access keep working while the tunnel is up"
+  ]
+}
