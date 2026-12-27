@@ -73,12 +73,15 @@ nat() {
 block() { ip netns exec kw-nat-a iptables -I FORWARD -p udp -d 203.0.113.12 -j DROP; }
 unblock() { ip netns exec kw-nat-a iptables -D FORWARD -p udp -d 203.0.113.12 -j DROP; }
 
+# A new port each time: the routers still remember the mappings of the last one.
+port=47810
 start() {
+	port=$((port + 1))
 	pkill -x knotwire || true
 	for x in a b; do
 		wait_for 10 "old tunnel to close" bash -c "! ip -n kw-dev-$x link show knotwire0"
 		: >"$WORK/$x.log"
-		ip netns exec kw-dev-$x "$BIN/knotwire" up --state "$WORK/$x/device.json" >"$WORK/$x.log" 2>&1 &
+		ip netns exec kw-dev-$x "$BIN/knotwire" up --port $port --state "$WORK/$x/device.json" >"$WORK/$x.log" 2>&1 &
 	done
 }
 
@@ -104,7 +107,6 @@ wait_for 30 "direct path" path_is "directly to 203.0.113"
 
 echo "== Symmetric routers: relay"
 nat --random-fully
-for x in a b; do ip netns exec kw-nat-$x conntrack -F 2>/dev/null || true; done
 start
 wait_for 30 "ping" $ping_b
 sleep 15
