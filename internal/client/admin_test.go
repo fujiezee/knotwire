@@ -238,7 +238,7 @@ func testPublicPage(t *testing.T, n *testNet, backend admin.Backend) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := admin.Public("example.com", backend)
+	h := admin.Public("example.com", backend, nil)
 	from := "192.0.2.1:1000"
 	call := func(action, session, body string) (int, string, string) {
 		t.Helper()

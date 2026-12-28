@@ -29,12 +29,15 @@ const maxBody = 16 << 10
 
 // Handler serves the page on a device at host, such as 127.0.0.1:8441. The browser keeps the
 // session in a cookie that scripts cannot read. The device's own token never reaches the browser.
-func Handler(host string, b Backend) http.Handler { return handler(host, b, false) }
+func Handler(host string, b Backend) http.Handler { return handler(host, b, false, nil) }
 
 // Public serves the page on the server at an HTTPS domain. Signing in also needs the account.
-func Public(domain string, b Backend) http.Handler { return handler(domain, b, true) }
+// With a site, that is served at the domain and the admin page moves to /admin/.
+func Public(domain string, b Backend, site fs.FS) http.Handler {
+	return handler(domain, b, true, site)
+}
 
-func handler(host string, b Backend, public bool) http.Handler {
+func handler(host string, b Backend, public bool, site fs.FS) http.Handler {
 	web, err := fs.Sub(files, "web")
 	if err != nil {
 		panic(err)
@@ -50,7 +53,13 @@ func handler(host string, b Backend, public bool) http.Handler {
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(map[string]bool{"accounts": public})
 	})
-	mux.Handle("/", http.FileServerFS(web))
+	page := http.FileServerFS(web)
+	if site == nil {
+		mux.Handle("/", page)
+	} else {
+		mux.Handle("/", http.FileServerFS(site))
+		mux.Handle("/admin/", http.StripPrefix("/admin", page))
+	}
 	mux.HandleFunc("/api/{action}", func(w http.ResponseWriter, r *http.Request) {
 		action, session := r.PathValue("action"), ""
 		if c, err := r.Cookie(cookie); err == nil {
