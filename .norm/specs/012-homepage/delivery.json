@@ -1,0 +1,12 @@
+{
+  "status": "accepted",
+  "spec": "012-homepage",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet; go test -race for all packages on two Macs; GitHub tests on Ubuntu",
+    "Release workflow of v0.3.0, including test/nat.sh with the released program",
+    "Both languages in a real browser at 390 and 1440 pixels: no sideways scrolling, no requests to other hosts",
+    "Live: homepage at /, sign-in, state and sign-out through the admin page at /admin/"
+  ],
+  "notes": ["GitHub cancelled the macOS job because no machine was free. The two Macs replaced it."]
+}

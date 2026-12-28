@@ -5,4 +5,4 @@
 - [x] Homepage in Chinese
 - [x] Browser check on desktop and mobile
 - [x] README
-- [ ] Live at the domain, sign-in checked at /admin/
+- [x] Live at the domain, sign-in checked at /admin/
