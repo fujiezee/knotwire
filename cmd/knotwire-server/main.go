@@ -38,6 +38,8 @@ const usage = `Usage: knotwire-server <command> [flags]
   accounts     List accounts
                Other commands manage another account's network with --account <name>
 
+  admin-password  Create a new password for the admin page, which devices open with: knotwire admin
+
   renew         Extend or restore access: knotwire-server renew <device> [<days>|never]
   expire-after  How long access lasts after joining or renewal: <days>|never
   expire-idle   End access of devices that have not connected for: <days>|never
@@ -134,6 +136,17 @@ func run(cmd string, args []string) error {
 		key, err := proto.EncodeJoinKey(secret, fp)
 		if err == nil {
 			fmt.Println(key)
+		}
+		return err
+	case "admin-password":
+		fs.Parse(args)
+		s, err := open(*dir, *account)
+		if err != nil {
+			return err
+		}
+		password, err := s.NewAdminPassword()
+		if err == nil {
+			fmt.Println(password)
 		}
 		return err
 	case "devices":

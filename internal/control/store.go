@@ -56,6 +56,7 @@ type state struct {
 	Restricted bool   `json:"restricted"`
 	Rules      []Rule `json:"rules,omitempty"`
 	Policy     Policy `json:"policy,omitzero"`
+	Admin      string `json:"admin,omitempty"` // hash of the admin password
 }
 
 // Store keeps the state in one file. Every operation locks and rereads it, so the admin

@@ -236,31 +236,11 @@ func (p *probes) check(s *Store, w http.ResponseWriter, r *http.Request) {
 		if st.expired(d, s.now()) {
 			return ErrExpired
 		}
-		c := st.check(d, req.To, s.now(), false)
-		resp.Steps = c.steps
-		if c.gateway != nil {
-			resp.Gateway, resp.Network = c.gateway.Name, c.network
-			if c.ok && c.gateway.RouteTools {
-				gateway = c.gateway.TokenHash
-			}
-		}
+		resp, gateway = st.check(d, req.To, s.now(), false).response()
 		return nil
 	})
 	if err == nil && gateway != "" {
-		if wait := p.start(gateway, req.To); wait != nil {
-			defer p.stop(wait)
-			c := http.NewResponseController(w)
-			end := time.Now().Add(probeWait + 5*time.Second)
-			c.SetReadDeadline(end)
-			c.SetWriteDeadline(end)
-			select {
-			case result := <-wait.result:
-				resp.Probe = &result
-			case <-r.Context().Done():
-				return
-			case <-time.After(probeWait):
-			}
-		}
+		resp.Probe = p.ask(w, r, gateway, req.To)
 	}
 	reply(w, resp, err)
 }

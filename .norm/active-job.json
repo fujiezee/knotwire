@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "010-accounts",
-  "featureDirectory": ".norm/specs/010-accounts",
-  "branch": "feat/networks",
+  "feature": "011-web-admin",
+  "featureDirectory": ".norm/specs/011-web-admin",
+  "branch": "feat/web-admin",
   "source": "norm-do"
 }

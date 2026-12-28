@@ -124,6 +124,7 @@ func handler(s *Store, account string) http.Handler {
 		reply(w, resp, err)
 	})
 	mux.HandleFunc("POST "+proto.PathCheck, func(w http.ResponseWriter, r *http.Request) { probes.check(s, w, r) })
+	mux.Handle(proto.PathAdmin, &admin{store: s, account: account, probes: probes, sessions: map[string]session{}})
 	mux.Handle("GET "+relay.Path, relay.NewServer(func(r *http.Request) (relay.Key, error) {
 		text, err := s.Authenticate(bearer(r))
 		if err != nil {
