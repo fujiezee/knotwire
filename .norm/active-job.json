@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "009-route-tools",
-  "featureDirectory": ".norm/specs/009-route-tools",
-  "branch": "feat/route-tools",
+  "feature": "010-accounts",
+  "featureDirectory": ".norm/specs/010-accounts",
+  "branch": "feat/networks",
   "source": "norm-do"
 }

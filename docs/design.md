@@ -52,6 +52,17 @@ could therefore add a hostile device, although it could not decrypt traffic betw
 peers. Reducing this risk, for example by having existing devices sign new ones, is an open
 question.
 
+## Accounts
+
+Each account on a server has its own network in its own folder: devices, join keys, rules and
+routes. A request belongs to the account whose device token or join key it carries. From there on, a
+separate handler with its own relay and checks deals with it, and it never opens another
+account's data. A mistake in one feature therefore cannot mix accounts, and they may use the same
+addresses, names and keys.
+
+Accounts share the server process, its certificate and its STUN service, which keeps no data.
+Whoever runs the server can manage all accounts.
+
 ## Access rules
 
 Rules name the device that may open connections, the device it may reach, and the ports. They
