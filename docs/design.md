@@ -79,6 +79,11 @@ for the browser, so signing in needs the account's name and password, and the se
 account. Ten wrong passwords block an address for 15 minutes. Sessions of the two pages are not
 interchangeable. This gives up one layer of protection, so it is off by default.
 
+The public page can run on another machine with `knotwire-server web`. It keeps no data besides its
+certificate and passes requests to the server, whose certificate it pins. The server accepts them
+only with the web key, of which it stores the hash. That machine sees passwords as people sign in,
+so it needs the same care as the server.
+
 Other websites in the same browser cannot use the page: requests from other origins are refused,
 and so are requests for any host name but the page's own, which stops DNS rebinding.
 

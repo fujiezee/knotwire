@@ -8,6 +8,8 @@ import (
 const (
 	// PathAdmin is followed by the name of an action.
 	PathAdmin = "/v1/admin/"
+	// PathWeb is the same for a public page on another machine, which has a web key.
+	PathWeb = "/v1/web/"
 	// HeaderSession carries the session that a sign-in returned.
 	HeaderSession = "Knotwire-Session"
 )

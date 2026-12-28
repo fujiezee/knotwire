@@ -19,6 +19,8 @@ An account's owner manages the network in a browser instead of on the server's c
 - `knotwire-server serve --web <domain>`: the same page on the internet over HTTPS, signed in to with
   account and password, with a limit on wrong passwords. Added at the owner's request.
 
+- `knotwire-server web` and `web-key`: the public page on a machine other than the server.
+
 ## Out of scope
 
 Several administrators, sign-in with other services, a public website, managing several accounts at once.

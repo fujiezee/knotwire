@@ -24,6 +24,7 @@ import (
 	"golang.org/x/crypto/acme/autocert"
 
 	"github.com/fujiezee/knotwire/internal/admin"
+	"github.com/fujiezee/knotwire/internal/client"
 	"github.com/fujiezee/knotwire/internal/control"
 	"github.com/fujiezee/knotwire/internal/proto"
 	"github.com/fujiezee/knotwire/internal/stun"
@@ -44,6 +45,9 @@ const usage = `Usage: knotwire-server <command> [flags]
                Other commands manage another account's network with --account <name>
 
   admin-password  Create a new password for the admin page, which devices open with: knotwire admin
+
+  web             Run only the public admin page here, for a server on another machine
+  web-key         Create the key that such a page needs
 
   renew         Extend or restore access: knotwire-server renew <device> [<days>|never]
   expire-after  How long access lasts after joining or renewal: <days>|never
@@ -155,6 +159,41 @@ func run(cmd string, args []string) error {
 			fmt.Println(password)
 		}
 		return err
+	case "web-key":
+		fs.Parse(args)
+		if _, err := open(*dir, control.DefaultAccount); err != nil {
+			return err
+		}
+		_, fp, err := control.Certificate(*dir)
+		if err != nil {
+			return err
+		}
+		secret, err := control.NewWebKey(*dir)
+		if err != nil {
+			return err
+		}
+		key, err := proto.EncodeJoinKey(secret, fp)
+		if err == nil {
+			fmt.Println(key)
+		}
+		return err
+	case "web":
+		domain := fs.String("domain", "", "domain that leads to this machine")
+		server := fs.String("server", "", "server address, for example 203.0.113.1:8440")
+		keyFile := fs.String("key-file", "", "file with the key from: knotwire-server web-key")
+		fs.Parse(args)
+		if *domain == "" || *server == "" || *keyFile == "" || fs.NArg() != 0 {
+			return errors.New("usage: knotwire-server web --domain <domain> --server <address> --key-file <file>")
+		}
+		key, err := os.ReadFile(*keyFile)
+		if err != nil {
+			return err
+		}
+		web, err := client.NewWeb(*server, string(key))
+		if err != nil {
+			return err
+		}
+		return servePage(*dir, *domain, web)
 	case "devices":
 		fs.Parse(args)
 		s, err := open(*dir, *account)
@@ -461,6 +500,28 @@ func webServers(dir, domain string, page http.Handler) (secure, plain *http.Serv
 		}
 	}
 	return server(":443", page), server(":80", m.HTTPHandler(nil))
+}
+
+// servePage runs only the public page, for a server on another machine.
+func servePage(dir, domain string, b admin.Backend) error {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	secure, plain := webServers(dir, domain, admin.Public(domain, b))
+	failed := make(chan error, 2)
+	go func() { failed <- secure.ListenAndServeTLS("", "") }()
+	go func() { failed <- plain.ListenAndServe() }()
+	log.Printf("admin page at https://%s", domain)
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		return errors.Join(secure.Shutdown(c), plain.Shutdown(c))
+	}
 }
 
 func serve(dir, listen, domain string) error {

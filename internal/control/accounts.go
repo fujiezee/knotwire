@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/fujiezee/knotwire/internal/proto"
@@ -172,6 +173,10 @@ func (r *router) load() ([]string, error) {
 }
 
 func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if strings.HasPrefix(req.URL.Path, proto.PathWeb) {
+		r.serveWeb(w, req)
+		return
+	}
 	refused := ErrNotFound
 	token := hash(bearer(req))
 	has := func(t *tenant) bool { return t.devices[token] }

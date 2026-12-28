@@ -185,7 +185,45 @@ func TestAdminPage(t *testing.T) {
 // The page on the server itself covers all accounts, one at a time.
 func TestPublicAdminPage(t *testing.T) {
 	t.Parallel()
-	n := newTestNet(t)
+	t.Run("on the server", func(t *testing.T) {
+		n := newTestNet(t)
+		testPublicPage(t, n, control.NewWeb(control.Handler(n.dir), n.fp, n.addr))
+	})
+	t.Run("on another machine", func(t *testing.T) {
+		n := newTestNet(t)
+		web := func(secret string) *Web {
+			key, err := proto.EncodeJoinKey(secret, n.fp)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, err := NewWeb(n.addr, key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return w
+		}
+		refused := func(w *Web) {
+			t.Helper()
+			if status, _, err := w.Admin(t.Context(), "GET", "state", "", nil); err == nil {
+				t.Errorf("a wrong key works: %d", status)
+			}
+		}
+		refused(web(proto.NewSecret()))
+		old, err := control.NewWebKey(n.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refused(web(proto.NewSecret()))
+		secret, err := control.NewWebKey(n.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		refused(web(old))
+		testPublicPage(t, n, web(secret))
+	})
+}
+
+func testPublicPage(t *testing.T, n *testNet, backend admin.Backend) {
 	studio, err := control.AddAccount(n.dir, "studio", netip.MustParsePrefix("10.77.0.0/16"))
 	if err != nil {
 		t.Fatal(err)
@@ -200,7 +238,7 @@ func TestPublicAdminPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := admin.Public("example.com", control.NewWeb(control.Handler(n.dir), n.fp, n.addr))
+	h := admin.Public("example.com", backend)
 	from := "192.0.2.1:1000"
 	call := func(action, session, body string) (int, string, string) {
 		t.Helper()

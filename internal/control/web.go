@@ -5,8 +5,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/fujiezee/knotwire/internal/proto"
 )
@@ -27,6 +31,41 @@ type Web struct {
 // NewWeb uses the handler that also serves the devices. server is the address they join.
 func NewWeb(devices http.Handler, fingerprint [sha256.Size]byte, server string) *Web {
 	return &Web{devices.(*router), fingerprint, server}
+}
+
+func webKeyPath(dir string) string { return filepath.Join(dir, "web-key") }
+
+// NewWebKey lets a public page on another machine use this server. It replaces the last one.
+func NewWebKey(dir string) (string, error) {
+	secret := proto.NewSecret()
+	return secret, WriteFile(webKeyPath(dir), []byte(hash(secret)))
+}
+
+// serveWeb answers a public page on another machine.
+func (r *router) serveWeb(w http.ResponseWriter, req *http.Request) {
+	want, err := os.ReadFile(webKeyPath(r.dir))
+	if err != nil || len(want) == 0 || !sameHash(string(want), hash(bearer(req))) {
+		http.Error(w, "wrong web key", http.StatusForbidden)
+		return
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, req.Body, maxBody))
+	if err != nil {
+		http.Error(w, "invalid request", http.StatusBadRequest)
+		return
+	}
+	// A check may wait for a gateway.
+	c := http.NewResponseController(w)
+	end := time.Now().Add(probeWait + 5*time.Second)
+	c.SetReadDeadline(end)
+	c.SetWriteDeadline(end)
+	action := strings.TrimPrefix(req.URL.Path, proto.PathWeb)
+	status, answer, err := (&Web{router: r}).Admin(req.Context(), req.Method, action, req.Header.Get(proto.HeaderSession), body)
+	if err != nil {
+		reply(w, nil, err)
+		return
+	}
+	w.WriteHeader(status)
+	w.Write(answer)
 }
 
 func (b *Web) JoinKey(secret string) (key, server string, err error) {
