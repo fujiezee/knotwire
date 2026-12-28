@@ -1,0 +1,15 @@
+{
+  "status": "accepted",
+  "spec": "015-simple-setup",
+  "acceptedAt": "2026-12-29",
+  "verification": [
+    "GitHub run 52377060209: go vet, go test, go test -race, test/release.sh and test/service.sh on macOS and Ubuntu; test/nat.sh on Ubuntu",
+    "test/install.sh on clean macOS and Ubuntu (GitHub) and on Debian 12: server, device, crash, update, changed download, uninstall",
+    "Debian 12: restart of the whole system, setup as root, upgrade from v0.4.1, moving a server that was set up by hand",
+    "norm verify and security gates; govulncheck: no known vulnerability"
+  ],
+  "notes": [
+    "The commands on the homepage and in the README work once v0.5.0 is published.",
+    "Not tested: a restart of a whole macOS system, --web with a real domain."
+  ]
+}
