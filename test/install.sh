@@ -13,7 +13,13 @@ Darwin) lib=/Library/PrivilegedHelperTools data=$HOME/.knotwire-server ;;
 esac
 fail() {
 	echo "FAIL: $*"
-	$sudo tail -n 30 /var/log/knotwire*.log 2>/dev/null || $sudo journalctl -u knotwire -u knotwire-server -n 40 --no-pager || true
+	if [ "$(uname)" = Darwin ]; then
+		for s in knotwire knotwire-server; do $sudo launchctl print "system/io.github.fujiezee.$s" || true; done
+		ls -l /var/log/knotwire* || true
+		$sudo tail -n 30 /var/log/knotwire*.log || true
+	else
+		$sudo journalctl -u knotwire -u knotwire-server -n 40 --no-pager || true
+	fi
 	exit 1
 }
 wait_for() { # seconds, description, command...
@@ -48,7 +54,7 @@ if run nonsense; then fail "accepted an unknown argument"; fi
 
 trap cleanup EXIT
 echo "== Server"
-run server --address 127.0.0.1 | tee "$work/server"
+run server --address 127.0.0.1 | tee "$work/server" || fail "the server was not installed"
 grep -q "Password for the admin page" "$work/server" || fail "no password"
 if [ "$(uname)" = Linux ]; then
 	[ "$(ps -o user= -p "$(pgrep -f "^$lib/knotwire-server")")" = knotwire ] || fail "the server runs as another user"
@@ -58,7 +64,7 @@ fi
 echo "== Device, with the line that the server printed"
 line=$(grep -o "sh -s -- 'kw-.*'" "$work/server") || fail "no line for a device"
 key=${line#*\'} key=${key%\'}
-run "$key"
+run "$key" || fail "the device was not installed"
 online() { /usr/local/bin/knotwire status | grep -q "this device" && server devices | grep -q "$(hostname | cut -d. -f1 | tr '[:upper:]' '[:lower:]' | cut -c1-8)"; }
 wait_for 20 "the device" online
 [ -O "$state" ] || fail "the device file belongs to someone else"
