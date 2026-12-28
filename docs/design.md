@@ -84,6 +84,10 @@ certificate and passes requests to the server, whose certificate it pins. The se
 only with the web key, of which it stores the hash. That machine sees passwords as people sign in,
 so it needs the same care as the server.
 
+A folder given with `--site` is served from the same origin as the admin page, so its scripts can act
+for a signed-in administrator. Only use files you trust. The project's own homepage is in `website/`
+and is not part of the programs.
+
 Other websites in the same browser cannot use the page: requests from other origins are refused,
 and so are requests for any host name but the page's own, which stops DNS rebinding.
 

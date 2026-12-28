@@ -102,6 +102,7 @@ knotwire-server serve --web knotwire.example.com
 
 The domain must lead to the server, and ports 80 and 443 must be open. The certificate comes from
 Let's Encrypt, whose terms you accept with this option. The first account is called `default`.
+With `--site <folder>` the domain shows a homepage of your own, and the admin page moves to `/admin/`.
 
 The page can also run on another machine, which needs nothing but a key:
 

@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	iofs "io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -126,8 +127,9 @@ func run(cmd string, args []string) error {
 	case "serve":
 		listen := fs.String("listen", ":8440", "address to listen on")
 		domain := fs.String("web", "", "also serve the admin page to the internet at this domain, on ports 80 and 443")
+		site := fs.String("site", "", "folder with a homepage for that domain; moves the admin page to /admin/")
 		fs.Parse(args)
-		return serve(*dir, *listen, *domain)
+		return serve(*dir, *listen, *domain, *site)
 	case "key":
 		ttl := fs.Duration("ttl", time.Hour, "how long the key is valid")
 		fs.Parse(args)
@@ -179,11 +181,12 @@ func run(cmd string, args []string) error {
 		return err
 	case "web":
 		domain := fs.String("domain", "", "domain that leads to this machine")
+		site := fs.String("site", "", "folder with a homepage for that domain; moves the admin page to /admin/")
 		server := fs.String("server", "", "server address, for example 203.0.113.1:8440")
 		keyFile := fs.String("key-file", "", "file with the key from: knotwire-server web-key")
 		fs.Parse(args)
 		if *domain == "" || *server == "" || *keyFile == "" || fs.NArg() != 0 {
-			return errors.New("usage: knotwire-server web --domain <domain> --server <address> --key-file <file>")
+			return errors.New("usage: knotwire-server web --domain <domain> --server <address> --key-file <file> [--site <folder>]")
 		}
 		key, err := os.ReadFile(*keyFile)
 		if err != nil {
@@ -193,7 +196,7 @@ func run(cmd string, args []string) error {
 		if err != nil {
 			return err
 		}
-		return servePage(*dir, *domain, web)
+		return servePage(*dir, *domain, *site, web)
 	case "devices":
 		fs.Parse(args)
 		s, err := open(*dir, *account)
@@ -502,14 +505,30 @@ func webServers(dir, domain string, page http.Handler) (secure, plain *http.Serv
 	return server(":443", page), server(":80", m.HTTPHandler(nil))
 }
 
+// openSite opens a homepage folder. Links in it cannot lead out of the folder.
+func openSite(folder string) (iofs.FS, error) {
+	if folder == "" {
+		return nil, nil
+	}
+	root, err := os.OpenRoot(folder)
+	if err != nil {
+		return nil, err
+	}
+	return root.FS(), nil
+}
+
 // servePage runs only the public page, for a server on another machine.
-func servePage(dir, domain string, b admin.Backend) error {
+func servePage(dir, domain, site string, b admin.Backend) error {
+	home, err := openSite(site)
+	if err != nil {
+		return err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	secure, plain := webServers(dir, domain, admin.Public(domain, b))
+	secure, plain := webServers(dir, domain, admin.Public(domain, b, home))
 	failed := make(chan error, 2)
 	go func() { failed <- secure.ListenAndServeTLS("", "") }()
 	go func() { failed <- plain.ListenAndServe() }()
@@ -524,7 +543,11 @@ func servePage(dir, domain string, b admin.Backend) error {
 	}
 }
 
-func serve(dir, listen, domain string) error {
+func serve(dir, listen, domain, site string) error {
+	home, err := openSite(site)
+	if err != nil {
+		return err
+	}
 	if _, err := open(dir, control.DefaultAccount); err != nil {
 		return err
 	}
@@ -554,7 +577,7 @@ func serve(dir, listen, domain string) error {
 	if domain != "" {
 		_, port, _ := net.SplitHostPort(l.Addr().String())
 		web := control.NewWeb(srv.Handler, fingerprint, net.JoinHostPort(domain, port))
-		secure, plain := webServers(dir, domain, admin.Public(domain, web))
+		secure, plain := webServers(dir, domain, admin.Public(domain, web, home))
 		servers = append(servers, secure, plain)
 		go func() { failed <- secure.ListenAndServeTLS("", "") }()
 		go func() { failed <- plain.ListenAndServe() }()

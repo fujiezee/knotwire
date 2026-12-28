@@ -1,0 +1,168 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knotwire：自己掌控的设备专用网络</title>
+<meta name="description" content="开源的私有网络工具，基于 WireGuard，支持 macOS 和 Linux，服务器由你自己运行。">
+<link rel="icon" href="../icon.svg" type="image/svg+xml">
+<link rel="alternate" hreflang="en" href="../">
+<link rel="alternate" hreflang="zh" href="./">
+<link rel="stylesheet" href="../home.css">
+<script src="../home.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <a class="brand" href="./"><img src="../icon.svg" alt="" width="26" height="26">Knotwire</a>
+  <nav>
+    <a class="wide" href="#features">功能</a>
+    <a class="wide" href="#install">安装</a>
+    <a class="wide" href="https://github.com/fujiezee/knotwire">GitHub</a>
+    <a href="../" lang="en" hreflang="en" data-lang="en">English</a>
+    <a class="button small" href="/admin/">登录</a>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <h1>你的设备，一线相连。</h1>
+  <div class="lead">
+    <p>无论 Mac 和 Linux 设备在哪里，Knotwire 都能把它们连进同一个私有网络。代码开源，服务器由你自己运行。</p>
+    <p class="actions"><a class="button" href="#install">安装 Knotwire</a><a href="https://github.com/fujiezee/knotwire">在 GitHub 查看源码</a></p>
+  </div>
+</section>
+
+<section class="board" aria-label="使用场景">
+  <div class="tabs" role="tablist">
+    <button role="tab" id="tab-away" aria-controls="away" aria-selected="true">在外访问家里</button>
+    <button role="tab" id="tab-office" aria-controls="office" aria-selected="false" tabindex="-1">接入整个局域网</button>
+    <button role="tab" id="tab-apart" aria-controls="apart" aria-selected="false" tabindex="-1">隔离不同网络</button>
+  </div>
+
+  <div class="scene" id="away" role="tabpanel" aria-labelledby="tab-away">
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path class="wire" d="M18 50C42 50 52 76 80 76"/>
+      <path class="wire" d="M18 50C42 50 52 24 80 24"/>
+      <path class="wire live" d="M18 50C42 50 52 24 80 24"/>
+    </svg>
+    <span class="place p1">咖啡店</span><span class="place p3">家</span>
+    <div class="node x1 y2 on"><b>macbook</b><span>10.77.0.2</span></div>
+    <div class="node x3 y1 on"><b>nas</b><span>10.77.0.3</span></div>
+    <div class="node x3 y3"><b>desktop</b><span>10.77.0.4</span></div>
+    <p class="say"><code>ssh nas</code><span>用设备名就能访问，家里不用开放端口。</span></p>
+  </div>
+
+  <div class="scene" id="office" role="tabpanel" aria-labelledby="tab-office" hidden>
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path class="wire" d="M18 50H50C64 50 66 24 82 24"/>
+      <path class="wire" d="M18 50H50C64 50 66 76 82 76"/>
+      <path class="wire live" d="M18 50H50C64 50 66 24 82 24"/>
+    </svg>
+    <span class="place p1">出差途中</span><span class="place p3">办公室</span>
+    <div class="node x1 y2 on"><b>laptop</b><span>10.77.0.2</span></div>
+    <div class="node x2 y2 on"><b>office-mac</b><span>10.77.0.5</span></div>
+    <div class="node x3 y1 plain on"><b>打印机</b><span>192.168.5.20</span></div>
+    <div class="node x3 y3 plain"><b>数据库</b><span>192.168.5.10</span></div>
+    <p class="say"><code>knotwire offer 192.168.5.0/24</code><span>由一台设备开放所在的局域网，其他机器不用改动。</span></p>
+  </div>
+
+  <div class="scene" id="apart" role="tabpanel" aria-labelledby="tab-apart" hidden>
+    <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+      <path class="wire live" d="M18 24C40 24 40 76 18 76"/>
+      <path class="wire live second" d="M82 24C60 24 60 76 82 76"/>
+    </svg>
+    <span class="place p1">家庭</span><span class="place p3">工作室</span>
+    <div class="node x1 y1 on"><b>macbook</b><span>10.77.0.2</span></div>
+    <div class="node x1 y3 on"><b>nas</b><span>10.77.0.3</span></div>
+    <div class="node x3 y1 other"><b>render</b><span>10.77.0.2</span></div>
+    <div class="node x3 y3 other"><b>nas</b><span>10.77.0.3</span></div>
+    <p class="say"><code>knotwire-server add-account studio</code><span>一台服务器支持多个账号，设备名和地址重复也互不影响。</span></p>
+  </div>
+</section>
+
+<section class="paths">
+  <h2>能直连就直连，<br>不能直连就走中转。</h2>
+  <div class="path">
+    <div class="line" aria-hidden="true"><i>laptop</i><span></span><i>nas</i></div>
+    <h3>直连</h3>
+    <p>两台设备各自穿过路由器，直接建立连接，不绕路。</p>
+  </div>
+  <div class="path">
+    <div class="line via" aria-hidden="true"><i>laptop</i><span></span><i class="mid">中转</i><span></span><i>nas</i></div>
+    <h3>经过你自己的中转服务器</h3>
+    <p>服务器只转发加密后的数据包，看不到内容。</p>
+  </div>
+  <p class="aside">隧道使用 WireGuard，私钥始终留在生成它的设备上。</p>
+</section>
+
+<section class="manage">
+  <h2>在浏览器里管理</h2>
+  <div class="screen" role="img" aria-label="管理后台的设备列表">
+    <div class="bar"><b>Knotwire</b><span>studio</span></div>
+    <div class="menu"><b>设备</b><span>子网路由</span><span>访问规则</span><span>连接检查</span></div>
+    <table>
+      <tr><th>名称</th><th>地址</th><th>状态</th><th>有效期</th></tr>
+      <tr><td>laptop</td><td>10.77.0.2</td><td class="ok">在线</td><td>2027/6/26 到期</td></tr>
+      <tr><td>office-mac</td><td>10.77.0.5</td><td class="ok">在线</td><td>2027/6/26 到期</td></tr>
+      <tr><td>nas</td><td>10.77.0.3</td><td class="ok">在线</td><td>长期有效</td></tr>
+    </table>
+  </div>
+  <ul>
+    <li>用一次性密钥添加设备</li>
+    <li>决定哪些设备可以访问局域网</li>
+    <li>查清连接失败的原因</li>
+  </ul>
+</section>
+
+<section id="features" class="features">
+  <h2>也可以用命令行</h2>
+  <dl>
+    <div><dt>设备名</dt><dd>用名称代替 IP 地址。</dd><dd><code>ssh nas</code></dd></div>
+    <div><dt>访问规则</dt><dd>只放行你列出的连接。</dd><dd><code>knotwire-server allow laptop nas tcp/22</code></dd></div>
+    <div><dt>子网路由</dt><dd>访问装不了 Knotwire 的机器。</dd><dd><code>knotwire offer 192.168.5.0/24</code></dd></div>
+    <div><dt>密钥过期</dt><dd>长期不用的设备自动失去访问权限。</dd><dd><code>knotwire-server renew laptop</code></dd></div>
+    <div><dt>连接检查</dt><dd>看到是哪一步失败，以及原因。</dd><dd><code>knotwire check nas:22</code></dd></div>
+    <div><dt>开机自启</dt><dd>开机后在后台连接，不用先登录。</dd><dd><code>sudo knotwire install</code></dd></div>
+  </dl>
+</section>
+
+<section id="install" class="install">
+  <h2>安装</h2>
+  <ol>
+    <li>
+      <h3>在服务器和每台设备上下载</h3>
+      <div class="code"><button data-copied="已复制">复制</button><pre>name=knotwire_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
+curl -fLO "https://github.com/fujiezee/knotwire/releases/latest/download/$name.tar.gz"
+curl -fLO https://github.com/fujiezee/knotwire/releases/latest/download/SHA256SUMS
+grep "$name" SHA256SUMS | shasum -a 256 -c    # 必须显示 OK
+tar -xzf "$name.tar.gz"
+sudo mkdir -p /usr/local/bin
+sudo install -m 755 "$name/knotwire" "$name/knotwire-server" /usr/local/bin/</pre></div>
+    </li>
+    <li>
+      <h3>启动服务器</h3>
+      <p>使用有公网 IP 的机器，并开放 8440 端口（TCP 和 UDP）。</p>
+      <div class="code"><button data-copied="已复制">复制</button><pre>knotwire-server init
+knotwire-server serve
+knotwire-server key    # 在另一个终端运行；每台设备一个密钥</pre></div>
+    </li>
+    <li>
+      <h3>连接每台设备</h3>
+      <div class="code"><button data-copied="已复制">复制</button><pre>knotwire join --server 203.0.113.1:8440 &lt;加入密钥&gt;
+sudo knotwire install</pre></div>
+    </li>
+  </ol>
+</section>
+</main>
+
+<footer>
+  <nav>
+    <a href="https://github.com/fujiezee/knotwire#readme">文档</a>
+    <a href="https://github.com/fujiezee/knotwire/blob/main/docs/design.md">设计说明</a>
+    <a href="https://github.com/fujiezee/knotwire/releases">版本下载</a>
+    <a href="https://github.com/fujiezee/knotwire/issues">问题反馈</a>
+  </nav>
+  <p>采用 Apache License 2.0 许可。Knotwire 是独立项目，与 Tailscale 和 WireGuard 项目无关联。WireGuard 是 Jason A. Donenfeld 的注册商标。</p>
+</footer>
+</body>
+</html>
