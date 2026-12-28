@@ -1,0 +1,11 @@
+{
+  "status": "accepted",
+  "spec": "009-route-tools",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet for macOS and Linux; go test and go test -race for all packages",
+    "Debian 12: test/nat.sh and test/service.sh, including ping, device lists, a device that bypasses the list, and check",
+    "Real devices: clients from before this change against the new server",
+    "Real devices: a macOS gateway behind a home router, reached from another network through the relay, over TCP and ping; settings restored afterwards"
+  ]
+}
