@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"regexp"
 	"strings"
 	"time"
 
+	"github.com/fujiezee/knotwire/internal/limit"
 	"github.com/fujiezee/knotwire/internal/proto"
 )
 
@@ -26,6 +28,22 @@ type Backend interface {
 }
 
 const maxBody = 16 << 10
+
+// validAction keeps the page to admin actions. Anything else could become another path on the server,
+// where the request carries this device's token.
+var validAction = regexp.MustCompile(`^[a-z]+(-[a-z]+)*$`)
+
+// client is an IPv4 address, or an IPv6 network, because one client has many addresses in it.
+func client(remote string) netip.Prefix {
+	a, _ := netip.ParseAddrPort(remote)
+	ip := a.Addr().Unmap().WithZone("")
+	bits := 64
+	if ip.Is4() {
+		bits = 32
+	}
+	p, _ := ip.Prefix(bits)
+	return p
+}
 
 // Handler serves the page on a device at host, such as 127.0.0.1:8441. The browser keeps the
 // session in a cookie that scripts cannot read. The device's own token never reaches the browser.
@@ -47,7 +65,7 @@ func handler(host string, b Backend, public bool, site fs.FS) http.Handler {
 	if public {
 		cookie = "__Host-knotwire"
 	}
-	limit := &limiter{fails: map[netip.Prefix]*failures{}, now: time.Now}
+	attempts := limit.New[netip.Prefix](time.Now)
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/page", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -62,6 +80,10 @@ func handler(host string, b Backend, public bool, site fs.FS) http.Handler {
 	}
 	mux.HandleFunc("/api/{action}", func(w http.ResponseWriter, r *http.Request) {
 		action, session := r.PathValue("action"), ""
+		if !validAction.MatchString(action) {
+			http.NotFound(w, r)
+			return
+		}
 		if c, err := r.Cookie(cookie); err == nil {
 			session = c.Value
 		}
@@ -71,13 +93,13 @@ func handler(host string, b Backend, public bool, site fs.FS) http.Handler {
 		}
 		from := client(r.RemoteAddr)
 		guess := public && (action == "sign-in" || action == "register")
-		if guess && !limit.begin(from) {
+		if guess && !attempts.Begin(from) {
 			http.Error(w, "too many attempts", http.StatusTooManyRequests)
 			return
 		}
 		status, answer, err := b.Admin(r.Context(), r.Method, action, session, body)
 		if guess && status != http.StatusUnauthorized {
-			limit.passed(from)
+			attempts.Passed(from)
 		}
 		if err != nil {
 			http.Error(w, "server unreachable: "+err.Error(), http.StatusBadGateway)

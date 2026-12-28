@@ -145,13 +145,20 @@ func (s *Store) save(st *state) error {
 }
 
 // WriteFile replaces a private file in one step, so a crash cannot leave half of it.
-func WriteFile(path string, b []byte) error {
+func WriteFile(path string, b []byte) error { return WriteFileAs(path, b, -1, -1) }
+
+// WriteFileAs also gives the file to a user and group. It does so before the file gets its name,
+// because whoever owns the folder could put another file there in between.
+func WriteFileAs(path string, b []byte, uid, gid int) error {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*") // created with mode 0600
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
 	_, err = f.Write(b)
+	if uid >= 0 {
+		err = errors.Join(err, f.Chown(uid, gid))
+	}
 	err = errors.Join(err, f.Sync(), f.Close())
 	if err != nil {
 		return err

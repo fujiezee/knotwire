@@ -1,0 +1,9 @@
+{
+  "commands": [
+    "go vet ./...",
+    "GOOS=linux go vet ./...",
+    "go test ./...",
+    "go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./..."
+  ],
+  "timeoutSec": 600
+}

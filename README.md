@@ -31,7 +31,7 @@ The programs are not signed by Apple, so macOS blocks them if you download them 
 `curl` as above. To check that an archive was built from this repository, run
 `gh attestation verify "$name.tar.gz" -R fujiezee/knotwire`.
 
-To build from source instead, use Go 1.25 or later: `go build -o bin/ ./cmd/...`
+To build from source instead, use Go 1.26.12 or later: `go build -o bin/ ./cmd/...`
 
 ## Use
 
