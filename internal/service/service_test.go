@@ -10,8 +10,8 @@ import (
 )
 
 func TestLaunchdPlistEscapesPaths(t *testing.T) {
-	p := launchdPlist("l", "/p", "/Users/a & <b>/device.json", "/log")
-	if !strings.Contains(p, "<string>/Users/a &amp; &lt;b&gt;/device.json</string>") {
+	p := Service{name: "l", program: "/p", log: "/log"}.launchdPlist("me", []string{"up", "--state", "/Users/a & <b>/device.json"})
+	if !strings.Contains(p, "<string>/Users/a &amp; &lt;b&gt;/device.json</string>") || !strings.Contains(p, "<key>UserName</key>\n\t<string>me</string>") {
 		t.Fatal(p)
 	}
 	d := xml.NewDecoder(strings.NewReader(p))
@@ -25,9 +25,15 @@ func TestLaunchdPlistEscapesPaths(t *testing.T) {
 }
 
 func TestSystemdUnitQuotesPaths(t *testing.T) {
-	u := systemdUnit("/p", `/home/a b/$x%n"\/device.json`)
-	if want := `ExecStart=/p up --state "/home/a b/$$x%%n\"\\/device.json"` + "\n"; !strings.Contains(u, want) {
+	u := Service{program: "/p"}.systemdUnit("", []string{"up", "--state", `/home/a b/$x%n"\/device.json`})
+	if want := `ExecStart=/p "up" "--state" "/home/a b/$$x%%n\"\\/device.json"` + "\n"; !strings.Contains(u, want) {
 		t.Fatalf("missing %s in\n%s", want, u)
+	}
+	if strings.Contains(u, "User=") {
+		t.Fatal("the client needs root")
+	}
+	if u := (Service{program: "/p", lowPorts: true}).systemdUnit("kw", nil); !strings.Contains(u, "User=kw\n") || !strings.Contains(u, "AmbientCapabilities=CAP_NET_BIND_SERVICE") {
+		t.Fatal(u)
 	}
 }
 

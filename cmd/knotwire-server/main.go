@@ -28,11 +28,17 @@ import (
 	"github.com/fujiezee/knotwire/internal/client"
 	"github.com/fujiezee/knotwire/internal/control"
 	"github.com/fujiezee/knotwire/internal/proto"
+	"github.com/fujiezee/knotwire/internal/service"
 	"github.com/fujiezee/knotwire/internal/stun"
 	"github.com/fujiezee/knotwire/internal/version"
 )
 
 const usage = `Usage: knotwire-server <command> [flags]
+
+  install    Set up the server on this machine and start it at every boot (needs root)
+             --address <address> is where devices reach it; --web <domain> puts the admin page on the internet
+             Run it again after an update. It keeps the network and the settings
+  uninstall  Stop the server, and no longer start it at boot (needs root). The data stays
 
   init     Create a network
   serve    Run the server
@@ -86,14 +92,31 @@ func main() {
 func run(cmd string, args []string) error {
 	home, _ := os.UserHomeDir()
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
-	dir := fs.String("data", filepath.Join(home, ".knotwire-server"), "data folder")
+	dir := fs.String("data", defaultData(home), "data folder")
 	account := fs.String("account", control.DefaultAccount, "account whose network to manage")
 	switch cmd {
 	case "version", "--version":
 		fmt.Println(version.String())
 		return nil
+	case "install":
+		return install(fs, args)
+	case "setup":
+		return setup(fs, dir, args)
+	case "uninstall":
+		fs.Parse(args)
+		if os.Geteuid() != 0 {
+			return errors.New("uninstall needs root; run it with sudo")
+		}
+		if service.Server.Foreign() {
+			return errors.New("this service was not made by knotwire-server install")
+		}
+		if err := service.Server.Uninstall(); err != nil {
+			return err
+		}
+		fmt.Println("Removed. The network and its data are still in place.")
+		return nil
 	case "init":
-		network := fs.String("network", "10.77.0.0/16", "private address range")
+		network := fs.String("network", defaultNetwork, "private address range")
 		fs.Parse(args)
 		p, err := netip.ParsePrefix(*network)
 		if err != nil {
@@ -108,7 +131,7 @@ func run(cmd string, args []string) error {
 		fmt.Printf("Created network %s in %s\n", p, *dir)
 		return nil
 	case "add-account":
-		network := fs.String("network", "10.77.0.0/16", "private address range; accounts may use the same one")
+		network := fs.String("network", defaultNetwork, "private address range; accounts may use the same one")
 		fs.Parse(args)
 		if fs.NArg() != 1 {
 			return errWrongArguments
@@ -190,10 +213,19 @@ func run(cmd string, args []string) error {
 			return err
 		}
 		key, err := proto.EncodeJoinKey(secret, fp)
-		if err == nil {
-			fmt.Println(key)
+		if err != nil {
+			return err
 		}
-		return err
+		c, err := control.LoadConfig(*dir)
+		if err != nil {
+			return err
+		}
+		if c.Address != "" {
+			key += "@" + c.Address
+			fmt.Fprintf(os.Stderr, "Run this on the device:\n\n  %s\n\nOr, if Knotwire is installed there, use the key:\n\n", joinLine(key))
+		}
+		fmt.Println(key)
+		return nil
 	case "admin-password":
 		fs.Parse(args)
 		s, err := open(*dir, *account)
@@ -538,7 +570,13 @@ func printRules(s *control.Store) error {
 }
 
 func open(dir, account string) (*control.Store, error) {
+	if err := become(dir); err != nil {
+		return nil, err
+	}
 	s, err := control.OpenAccount(dir, account)
+	if errors.Is(err, os.ErrPermission) {
+		return nil, fmt.Errorf("no access to %s; run the command with sudo", dir)
+	}
 	if errors.Is(err, os.ErrNotExist) {
 		if account != control.DefaultAccount {
 			return nil, fmt.Errorf("there is no account %s; create it with: knotwire-server add-account %s", account, account)
@@ -606,11 +644,24 @@ func servePage(dir, domain, site string, b admin.Backend) error {
 }
 
 func serve(dir, listen, domain, site string) error {
+	c, err := control.LoadConfig(dir)
+	if err != nil {
+		return err
+	}
+	if domain == "" {
+		domain = c.Web
+	}
+	if site == "" {
+		site = c.Site
+	}
 	home, err := openSite(site)
 	if err != nil {
 		return err
 	}
-	if _, err := open(dir, control.DefaultAccount); err != nil {
+	// Not with open: that gives up root, which a server started as root may need for its ports.
+	if _, err := control.OpenAccount(dir, control.DefaultAccount); errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("no network in %s; run knotwire-server init first", dir)
+	} else if err != nil {
 		return err
 	}
 	cert, fingerprint, err := control.Certificate(dir)

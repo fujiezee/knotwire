@@ -30,3 +30,6 @@ jobs:
       - run: |
           go build -o bin/ ./cmd/...
           test/service.sh bin
+      - run: |
+          scripts/release.sh v0.0.0 "$RUNNER_TEMP/release"
+          test/install.sh "$RUNNER_TEMP/release"

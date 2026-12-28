@@ -6,35 +6,45 @@ import (
 	"path/filepath"
 )
 
-const (
-	unit       = "knotwire.service"
-	program    = "/usr/local/lib/knotwire/knotwire"
-	definition = "/etc/systemd/system/" + unit
-
-	// LogHint tells people where to look when the service does not connect.
-	LogHint = "run journalctl -u knotwire"
+var (
+	Client = Service{
+		name:       "knotwire",
+		about:      "Knotwire client",
+		program:    "/usr/local/lib/knotwire/knotwire",
+		definition: "/etc/systemd/system/knotwire.service",
+	}
+	Server = Service{
+		name:       "knotwire-server",
+		about:      "Knotwire server",
+		program:    "/usr/local/lib/knotwire/knotwire-server",
+		definition: "/etc/systemd/system/knotwire-server.service",
+		lowPorts:   true,
+	}
 )
 
-func render(state string) string { return systemdUnit(program, state) }
+// LogHint tells people where to look when the service does not work.
+func (s Service) LogHint() string { return "run journalctl -u " + s.name }
 
-func stop() error {
+func (s Service) render(user string, args []string) string { return s.systemdUnit(user, args) }
+
+func (s Service) stop() error {
 	if _, err := os.Stat("/run/systemd/system"); err != nil {
 		return errors.New("this system does not use systemd")
 	}
-	if !Installed() {
+	if !s.Installed() {
 		return nil
 	}
-	return command("systemctl", "disable", "--now", unit)
+	return command("systemctl", "disable", "--now", s.name)
 }
 
-func start() error {
+func (s Service) start() error {
 	if err := command("systemctl", "daemon-reload"); err != nil {
 		return err
 	}
-	return command("systemctl", "enable", "--now", unit)
+	return command("systemctl", "enable", "--now", s.name)
 }
 
-func cleanup() error {
-	os.Remove(filepath.Dir(program)) // only succeeds when empty
+func (s Service) cleanup() error {
+	os.Remove(filepath.Dir(s.program)) // only succeeds when empty
 	return command("systemctl", "daemon-reload")
 }

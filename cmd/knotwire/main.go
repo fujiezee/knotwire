@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,7 +35,7 @@ import (
 
 const usage = `Usage: knotwire <command> [flags]
 
-  join       Join a network: knotwire join --server <address> <join key>
+  join       Join a network: knotwire join <join key>
   up         Connect and stay connected (needs root)
   install    Connect now and at every boot (needs root)
   uninstall  Stop, and no longer connect at boot (needs root)
@@ -71,13 +72,17 @@ func run(ctx context.Context, cmd string, args []string) error {
 		fmt.Println(version.String())
 		return nil
 	case "join":
-		server := fs.String("server", "", "server address, for example 192.168.1.4:8440")
+		server := fs.String("server", "", "server address, for a join key without one")
 		name := fs.String("name", hostname(), "device name")
 		fs.Parse(args)
-		if *server == "" || fs.NArg() != 1 {
-			return errors.New("usage: knotwire join --server <address> <join key>")
+		key, address := proto.SplitJoinKey(fs.Arg(0))
+		if *server == "" {
+			*server = address
 		}
-		s, err := client.Join(ctx, *path, *server, *name, fs.Arg(0))
+		if *server == "" || fs.NArg() != 1 {
+			return errors.New("usage: knotwire join <join key>, or knotwire join --server <address> <join key> if the key has no @")
+		}
+		s, err := client.Join(ctx, *path, *server, *name, key)
 		if err != nil {
 			return err
 		}
@@ -99,7 +104,7 @@ func run(ctx context.Context, cmd string, args []string) error {
 		if os.Geteuid() != 0 {
 			return errors.New("uninstall needs root; run it with sudo")
 		}
-		if err := service.Uninstall(); err != nil {
+		if err := service.Client.Uninstall(); err != nil {
 			return err
 		}
 		// The client does this itself, unless it was killed.
@@ -203,6 +208,10 @@ func up(ctx context.Context, path string, port uint16, relayOnly bool) error {
 }
 
 func install(path string) error {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return err
+	}
 	s, err := client.Load(path)
 	if err != nil {
 		return err
@@ -211,12 +220,12 @@ func install(path string) error {
 		return errors.New("install needs root; run it with sudo")
 	}
 	// Two clients cannot share the network, so the service would never connect.
-	if !service.Installed() {
+	if !service.Client.Installed() {
 		if err := engine.CheckConflict(s.Network); err != nil {
 			return fmt.Errorf("%w; if knotwire up is running, stop it first", err)
 		}
 	}
-	if err := service.Install(path); err != nil {
+	if err := service.Client.Install("", "up", "--state", path); err != nil {
 		return err
 	}
 	for range 50 {
@@ -229,7 +238,7 @@ func install(path string) error {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	return errors.New("installed, but not connected yet; " + service.LogHint)
+	return errors.New("installed, but not connected yet; " + service.Client.LogHint())
 }
 
 func routes(ctx context.Context, path, cmd string, args []string) error {

@@ -12,54 +12,47 @@ A self-hosted private network for your own devices, built on WireGuard.
 - Run the whole system yourself: coordination server, relay and clients.
 - Keep private keys on the device that created them.
 
-## Install
+## Set up
 
-All files are on the [releases page](https://github.com/fujiezee/knotwire/releases/latest). On macOS
-or Linux, on each device and on the server:
+**1. The server.** Use a Linux machine with a public address, and open port 8440 for TCP and UDP. A
+Mac works too. Run:
 
 ```bash
-name=knotwire_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fLO "https://github.com/fujiezee/knotwire/releases/latest/download/$name.tar.gz"
-curl -fLO https://github.com/fujiezee/knotwire/releases/latest/download/SHA256SUMS
-grep "$name" SHA256SUMS | shasum -a 256 -c    # must say OK; on Linux also: sha256sum -c
-tar -xzf "$name.tar.gz"
-sudo mkdir -p /usr/local/bin
-sudo install -m 755 "$name/knotwire" "$name/knotwire-server" /usr/local/bin/
+curl -fsSL https://github.com/fujiezee/knotwire/releases/latest/download/install.sh | sh -s -- server
 ```
 
-The programs are not signed by Apple, so macOS blocks them if you download them with a browser. Use
-`curl` as above. To check that an archive was built from this repository, run
-`gh attestation verify "$name.tar.gz" -R fujiezee/knotwire`.
+This installs the server, starts it now and at every boot, and prints the line for the first device. If
+the machine does not know its public address, as on many cloud servers, add
+`--address <public address>`.
 
-To build from source instead, use Go 1.26.12 or later: `go build -o bin/ ./cmd/...`
+**2. Each device,** with macOS or Linux. Run the line that the server printed:
+
+```bash
+curl -fsSL https://github.com/fujiezee/knotwire/releases/latest/download/install.sh | sh -s -- '<join key>'
+```
+
+The device connects now and at every boot. A key works once, within an hour. For the next device, use
+**Add device** on the admin page, or `sudo knotwire-server key` on the server.
+
+**Update.** Run the script without a key. It keeps the network and all settings:
+
+```bash
+curl -fsSL https://github.com/fujiezee/knotwire/releases/latest/download/install.sh | sh
+```
+
+The script checks each download against its checksum. To check that an archive was built from this
+repository, run `gh attestation verify <archive> -R fujiezee/knotwire`. To build from source, use Go 1.26.12
+or later: `go build -o bin/ ./cmd/...`
+
+`sudo knotwire uninstall` and `sudo knotwire-server uninstall` stop the programs and keep the data.
 
 ## Use
-
-On the machine that coordinates the network:
-
-```bash
-knotwire-server init
-knotwire-server serve
-knotwire-server key      # in another terminal; prints a one-time join key
-```
-
-On each device, with its own join key:
-
-```bash
-knotwire join --server 192.168.1.4:8440 <join key>
-sudo knotwire up
-```
-
-`up` runs until you stop it. To connect in the background and at every boot instead:
-
-```bash
-sudo knotwire install    # run it again after an update
-sudo knotwire uninstall
-```
 
 Devices reach each other by name, for example `ssh nas` or `ssh nas.knotwire.internal`. The client
 keeps the names in a marked block in `/etc/hosts`, and removes it when it stops. Names that the
 file already defines are left alone. `knotwire names off` turns this off on one device.
+
+On a Linux server that was set up as above, `knotwire-server` commands need `sudo`.
 
 `knotwire status` lists the devices. `knotwire-server remove <name>` cuts one off.
 
@@ -97,7 +90,7 @@ knotwire admin                    # on a device; opens at http://127.0.0.1:8441
 The server can also offer the page on the internet, for signing in with an account and its password:
 
 ```bash
-knotwire-server serve --web knotwire.example.com
+sudo knotwire-server install --web knotwire.example.com
 ```
 
 The domain must lead to the server, and ports 80 and 443 must be open. The certificate comes from
@@ -167,8 +160,9 @@ Devices connect directly when their routers allow it, and through the server oth
 of `knotwire up` shows which. The service logs to `/var/log/knotwire.log` on macOS and to
 `journalctl -u knotwire` on Linux. Use `knotwire up --relay-only` to test the relay.
 
-To connect devices on different networks, run the server on a machine with a public address and
-open port 8440 for both TCP and UDP. Devices use UDP port 47810 and need no open ports.
+Devices use UDP port 47810 and need no open ports. To run the server without installing it, use
+`knotwire-server init` and `knotwire-server serve`; devices then join with
+`knotwire join --server <address> <join key>`.
 If the server machine is also a device, join it with its public address, not `127.0.0.1`.
 
 ## Components

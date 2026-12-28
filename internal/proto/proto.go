@@ -84,6 +84,12 @@ func EncodeJoinKey(secret string, fingerprint [sha256.Size]byte) (string, error)
 	return joinKeyPrefix + base64.RawURLEncoding.EncodeToString(append(raw, fingerprint[:]...)), nil
 }
 
+// SplitJoinKey separates a key from the server's address, which may follow it after an @.
+func SplitJoinKey(s string) (key, server string) {
+	key, server, _ = strings.Cut(strings.TrimSpace(s), "@")
+	return key, server
+}
+
 func DecodeJoinKey(key string) (secret string, fingerprint [sha256.Size]byte, err error) {
 	body, ok := strings.CutPrefix(strings.TrimSpace(key), joinKeyPrefix)
 	raw, decErr := base64.RawURLEncoding.DecodeString(body)

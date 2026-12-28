@@ -6,30 +6,40 @@ import (
 	"time"
 )
 
-const (
-	label      = "io.github.fujiezee.knotwire"
-	program    = "/Library/PrivilegedHelperTools/knotwire"
-	definition = "/Library/LaunchDaemons/" + label + ".plist"
-	logFile    = "/var/log/knotwire.log"
-
-	// LogHint tells people where to look when the service does not connect.
-	LogHint = "see " + logFile
+var (
+	Client = Service{
+		name:       "io.github.fujiezee.knotwire",
+		program:    "/Library/PrivilegedHelperTools/knotwire",
+		definition: "/Library/LaunchDaemons/io.github.fujiezee.knotwire.plist",
+		log:        "/var/log/knotwire.log",
+	}
+	Server = Service{
+		name:       "io.github.fujiezee.knotwire-server",
+		program:    "/Library/PrivilegedHelperTools/knotwire-server",
+		definition: "/Library/LaunchDaemons/io.github.fujiezee.knotwire-server.plist",
+		log:        "/var/log/knotwire-server.log",
+	}
 )
 
-func render(state string) string { return launchdPlist(label, program, state, logFile) }
+// LogHint tells people where to look when the service does not work.
+func (s Service) LogHint() string { return "see " + s.log }
 
-func loaded() bool { return exec.Command("launchctl", "print", "system/"+label).Run() == nil }
+func (s Service) render(user string, args []string) string { return s.launchdPlist(user, args) }
 
-func stop() error {
-	if !loaded() {
+func (s Service) loaded() bool {
+	return exec.Command("launchctl", "print", "system/"+s.name).Run() == nil
+}
+
+func (s Service) stop() error {
+	if !s.loaded() {
 		return nil
 	}
-	if err := command("launchctl", "bootout", "system/"+label); err != nil && loaded() {
+	if err := command("launchctl", "bootout", "system/"+s.name); err != nil && s.loaded() {
 		return err
 	}
 	// bootout can return before the old process has gone.
 	for range 50 {
-		if !loaded() {
+		if !s.loaded() {
 			return nil
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -37,11 +47,11 @@ func stop() error {
 	return errors.New("the old service did not stop")
 }
 
-func start() error {
-	if err := command("launchctl", "enable", "system/"+label); err != nil {
+func (s Service) start() error {
+	if err := command("launchctl", "enable", "system/"+s.name); err != nil {
 		return err
 	}
-	return command("launchctl", "bootstrap", "system", definition)
+	return command("launchctl", "bootstrap", "system", s.definition)
 }
 
-func cleanup() error { return nil }
+func (s Service) cleanup() error { return nil }

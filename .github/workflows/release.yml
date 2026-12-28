@@ -25,6 +25,7 @@ jobs:
           mkdir bin
           tar -xzf release/knotwire_linux_amd64.tar.gz -C bin --strip-components 1
           sudo test/nat.sh bin
+          test/install.sh release
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release

@@ -197,6 +197,21 @@ A device does not accept a route that
 It also stops using peer addresses inside an accepted network as direct paths, because the tunnel
 would then run through itself.
 
+## Setup
+
+`install.sh` is part of each release. It downloads the programs, compares them with `SHA256SUMS`, and calls
+`knotwire install` or `knotwire-server install`. The checksums come from the same place, so they catch damaged
+downloads but not a compromised release; build provenance covers that.
+
+A join key may carry the server's address after an `@`. The address is not secret and needs no
+protection: the fingerprint in the key decides which server the client accepts.
+
+On Linux the server runs as the system user `knotwire`, which may only open low ports for the public page.
+Its data is in `/var/lib/knotwire-server`. A command run with `sudo` first becomes the owner of that folder, so it
+leaves no files that the server cannot read. On macOS the server runs as the person who installed it. The
+options of `knotwire-server install` are kept in `server.json`, so an update needs none. It does not replace a
+service of the same name that something else created.
+
 ## Releases
 
 A tag such as `v0.1.0` on `main` starts the release workflow. It runs the tests, builds the archives

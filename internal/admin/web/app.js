@@ -294,16 +294,10 @@ async function addDevice() {
   add.disabled = true;
   try {
     const k = await api("key");
-    const base = "https://github.com/fujiezee/knotwire/releases/latest/download/";
     ask({
       title: t("addDevice"), ok: t("close"),
       body: [el("p", { className: "hint" }, t("keyValid", k.minutes)),
-        copyable(t("install"), [
-          "name=knotwire_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')",
-          `curl -fLO "${base}$name.tar.gz"`, `curl -fLO ${base}SHA256SUMS`,
-          'grep "$name" SHA256SUMS | shasum -a 256 -c && tar -xzf "$name.tar.gz" &&',
-          'sudo mkdir -p /usr/local/bin && sudo install -m 755 "$name/knotwire" /usr/local/bin/'].join("\n")),
-        copyable(t("join"), `/usr/local/bin/knotwire join --server ${k.server} ${k.key} &&\nsudo /usr/local/bin/knotwire install`)],
+        copyable(t("runOnDevice"), `curl -fsSL https://github.com/fujiezee/knotwire/releases/latest/download/install.sh | sh -s -- '${k.key}@${k.server}'`)],
     });
   } catch (e) {
     failed(e);
