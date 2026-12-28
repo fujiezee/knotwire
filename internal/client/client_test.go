@@ -26,6 +26,7 @@ import (
 )
 
 type testNet struct {
+	dir   string
 	store *control.Store
 	addr  string
 	fp    [32]byte
@@ -75,10 +76,10 @@ func newTestNet(t *testing.T) *testNet {
 	}
 	go stun.Serve(u)
 	t.Cleanup(func() { u.Close() })
-	srv := control.NewHTTPServer(s, cert)
+	srv := control.NewHTTPServer(dir, cert)
 	go srv.ServeTLS(l, "", "")
 	t.Cleanup(func() { srv.Close() })
-	return &testNet{store: s, addr: l.Addr().String(), fp: fp}
+	return &testNet{dir: dir, store: s, addr: l.Addr().String(), fp: fp}
 }
 
 func (n *testNet) key(t *testing.T) string {

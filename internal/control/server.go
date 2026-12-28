@@ -77,7 +77,8 @@ func newCertificate() ([]byte, error) {
 		pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: k})...), nil
 }
 
-func Handler(s *Store) http.Handler {
+// handler serves one account.
+func handler(s *Store, account string) http.Handler {
 	probes := &probes{waiting: map[string]*waiting{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+proto.PathJoin, func(w http.ResponseWriter, r *http.Request) {
@@ -91,7 +92,7 @@ func Handler(s *Store) http.Handler {
 		}
 		resp, err := s.Join(req)
 		if err == nil {
-			log.Printf("%s joined as %s", req.Name, resp.Address)
+			log.Printf("%s joined %s as %s", req.Name, account, resp.Address)
 		}
 		reply(w, resp, err)
 	})
@@ -168,9 +169,9 @@ func reply(w http.ResponseWriter, v any, err error) {
 }
 
 // NewHTTPServer returns a server with limits suitable for an open port.
-func NewHTTPServer(s *Store, cert tls.Certificate) *http.Server {
+func NewHTTPServer(dir string, cert tls.Certificate) *http.Server {
 	return &http.Server{
-		Handler:           Handler(s),
+		Handler:           Handler(dir),
 		TLSConfig:         &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13},
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,

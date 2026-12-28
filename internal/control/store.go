@@ -23,6 +23,7 @@ var (
 	ErrNotFound   = errors.New("device not found")
 	ErrConflict   = errors.New("this device has already joined")
 	ErrFull       = errors.New("no free addresses left in the network")
+	errExists     = errors.New("a network already exists in this folder")
 )
 
 type joinKey struct {
@@ -80,10 +81,10 @@ func Init(dir string, network netip.Prefix) (*Store, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
 	}
-	s := &Store{dir, time.Now}
+	s := newStoreAt(dir)
 	err := s.locked(func() error {
 		if _, err := os.Stat(s.path()); err == nil {
-			return errors.New("a network already exists in this folder")
+			return errExists
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
@@ -92,8 +93,10 @@ func Init(dir string, network netip.Prefix) (*Store, error) {
 	return s, err
 }
 
+func newStoreAt(dir string) *Store { return &Store{dir, time.Now} }
+
 func Open(dir string) (*Store, error) {
-	s := &Store{dir, time.Now}
+	s := newStoreAt(dir)
 	return s, s.view(func(*state) error { return nil })
 }
 

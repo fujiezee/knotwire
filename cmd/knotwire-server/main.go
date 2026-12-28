@@ -34,6 +34,10 @@ const usage = `Usage: knotwire-server <command> [flags]
   remove   Remove a device: knotwire-server remove <name>
   version  Show the version
 
+  add-account  Create an account with its own separate network: knotwire-server add-account <name>
+  accounts     List accounts
+               Other commands manage another account's network with --account <name>
+
   renew         Extend or restore access: knotwire-server renew <device> [<days>|never]
   expire-after  How long access lasts after joining or renewal: <days>|never
   expire-idle   End access of devices that have not connected for: <days>|never
@@ -67,6 +71,7 @@ func run(cmd string, args []string) error {
 	home, _ := os.UserHomeDir()
 	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
 	dir := fs.String("data", filepath.Join(home, ".knotwire-server"), "data folder")
+	account := fs.String("account", control.DefaultAccount, "account whose network to manage")
 	switch cmd {
 	case "version", "--version":
 		fmt.Println(version.String())
@@ -86,6 +91,27 @@ func run(cmd string, args []string) error {
 		}
 		fmt.Printf("Created network %s in %s\n", p, *dir)
 		return nil
+	case "add-account":
+		network := fs.String("network", "10.77.0.0/16", "private address range; accounts may use the same one")
+		fs.Parse(args)
+		if fs.NArg() != 1 {
+			return errWrongArguments
+		}
+		if _, err := open(*dir, control.DefaultAccount); err != nil {
+			return err
+		}
+		p, err := netip.ParsePrefix(*network)
+		if err != nil {
+			return err
+		}
+		if _, err := control.AddAccount(*dir, fs.Arg(0), p); err != nil {
+			return err
+		}
+		fmt.Printf("Added. Create a join key with: knotwire-server key --account %s\n", fs.Arg(0))
+		return nil
+	case "accounts":
+		fs.Parse(args)
+		return printAccounts(*dir)
 	case "serve":
 		listen := fs.String("listen", ":8440", "address to listen on")
 		fs.Parse(args)
@@ -93,7 +119,7 @@ func run(cmd string, args []string) error {
 	case "key":
 		ttl := fs.Duration("ttl", time.Hour, "how long the key is valid")
 		fs.Parse(args)
-		s, err := open(*dir)
+		s, err := open(*dir, *account)
 		if err != nil {
 			return err
 		}
@@ -112,14 +138,14 @@ func run(cmd string, args []string) error {
 		return err
 	case "devices":
 		fs.Parse(args)
-		s, err := open(*dir)
+		s, err := open(*dir, *account)
 		if err != nil {
 			return err
 		}
 		return printDevices(s)
 	case "renew", "expire-after", "expire-idle":
 		fs.Parse(args)
-		s, err := open(*dir)
+		s, err := open(*dir, *account)
 		if err != nil {
 			return err
 		}
@@ -132,14 +158,14 @@ func run(cmd string, args []string) error {
 		if fs.NArg() != 1 {
 			return errors.New("give the name of one device")
 		}
-		s, err := open(*dir)
+		s, err := open(*dir, *account)
 		if err != nil {
 			return err
 		}
 		return s.Remove(fs.Arg(0))
 	case "check":
 		fs.Parse(args)
-		s, err := open(*dir)
+		s, err := open(*dir, *account)
 		if err != nil {
 			return err
 		}
@@ -179,7 +205,7 @@ func run(cmd string, args []string) error {
 			}
 			fs.Parse(append([]string{"--"}, names...))
 		}
-		s, err := open(*dir)
+		s, err := open(*dir, *account)
 		if err != nil {
 			return err
 		}
@@ -199,7 +225,7 @@ func run(cmd string, args []string) error {
 		return printRoutes(s)
 	case "rules", "allow", "disallow", "restrict":
 		fs.Parse(args)
-		s, err := open(*dir)
+		s, err := open(*dir, *account)
 		if err != nil {
 			return err
 		}
@@ -286,6 +312,27 @@ func printDevices(s *control.Store) error {
 
 var errWrongArguments = errors.New("wrong arguments; run knotwire-server without arguments for help")
 
+func printAccounts(dir string) error {
+	names, err := control.Accounts(dir)
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "ACCOUNT\tDEVICES")
+	for _, name := range names {
+		s, err := open(dir, name)
+		if err != nil {
+			return err
+		}
+		list, err := s.Status()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "%s\t%d\n", name, len(list))
+	}
+	return w.Flush()
+}
+
 func printRoutes(s *control.Store) error {
 	routes, err := s.Routes()
 	if err != nil {
@@ -367,17 +414,19 @@ func printRules(s *control.Store) error {
 	return nil
 }
 
-func open(dir string) (*control.Store, error) {
-	s, err := control.Open(dir)
+func open(dir, account string) (*control.Store, error) {
+	s, err := control.OpenAccount(dir, account)
 	if errors.Is(err, os.ErrNotExist) {
+		if account != control.DefaultAccount {
+			return nil, fmt.Errorf("there is no account %s; create it with: knotwire-server add-account %s", account, account)
+		}
 		return nil, fmt.Errorf("no network in %s; run knotwire-server init first", dir)
 	}
 	return s, err
 }
 
 func serve(dir, listen string) error {
-	s, err := open(dir)
-	if err != nil {
+	if _, err := open(dir, control.DefaultAccount); err != nil {
 		return err
 	}
 	cert, _, err := control.Certificate(dir)
@@ -400,7 +449,7 @@ func serve(dir, listen string) error {
 			log.Printf("STUN stopped: %v", err)
 		}
 	}()
-	srv := control.NewHTTPServer(s, cert)
+	srv := control.NewHTTPServer(dir, cert)
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {

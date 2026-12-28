@@ -14,12 +14,13 @@ A self-hosted private network for your own devices, built on WireGuard.
 
 ## Install
 
-On macOS or Linux, on each device and on the server:
+All files are on the [releases page](https://github.com/fujiezee/knotwire/releases/latest). On macOS
+or Linux, on each device and on the server:
 
 ```bash
 name=knotwire_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-url=https://github.com/fujiezee/knotwire/releases/latest/download
-curl -fLO "$url/$name.tar.gz" && curl -fLO "$url/SHA256SUMS"
+curl -fLO "https://github.com/fujiezee/knotwire/releases/latest/download/$name.tar.gz"
+curl -fLO https://github.com/fujiezee/knotwire/releases/latest/download/SHA256SUMS
 grep "$name" SHA256SUMS | shasum -a 256 -c    # must say OK; on Linux also: sha256sum -c
 tar -xzf "$name.tar.gz"
 sudo mkdir -p /usr/local/bin
@@ -73,6 +74,17 @@ knotwire-server renew nas never  # for devices that must not drop out
 
 `expire-after` and `expire-idle` change these limits. Networks created before this feature have no
 limits until you set them. If a device is lost, remove it at once instead of waiting.
+
+One server can serve several accounts, for example for different families or teams. Each account
+has its own network. Accounts cannot see or reach each other's devices:
+
+```bash
+knotwire-server add-account studio
+knotwire-server key --account studio        # devices that join with this key belong to studio
+knotwire-server devices --account studio
+```
+
+Commands without `--account` manage the network that `init` created.
 
 By default every device can reach every other one. To allow only what you list, on the server:
 
