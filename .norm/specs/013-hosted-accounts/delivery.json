@@ -1,0 +1,16 @@
+{
+  "status": "accepted",
+  "spec": "013-hosted-accounts",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet; go test -race -p 1 -parallel 1 for all packages on two Macs, Ubuntu and GitHub's macOS",
+    "Release workflow of v0.4.0, including test/nat.sh with the released program",
+    "Real browser, Chinese, desktop and mobile: invitation, registration, password, limits, suspension, reset",
+    "test/load on the hosted server: 1000 devices, no failed request, 29% of one core for server and devices together",
+    "Live: registration, single use, suspension and resuming with a temporary account; a backup was restored"
+  ],
+  "notes": [
+    "The first release build failed in test/nat.sh because a slow download was taken for a blocked connection. This was reproduced on purpose, and the test now asks for headers only.",
+    "Also fixed on the way: sign-ins that waited too long, traffic not saved when the server stops, handshakes that cancelled each other."
+  ]
+}
