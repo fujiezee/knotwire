@@ -634,6 +634,7 @@ func serve(dir, listen, domain, site string) error {
 		}
 	}()
 	srv := control.NewHTTPServer(dir, cert)
+	defer control.Stop(srv.Handler)
 	servers := []*http.Server{srv}
 	failed := make(chan error, 3)
 	if domain != "" {

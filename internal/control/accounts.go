@@ -122,6 +122,16 @@ type router struct {
 // Handler serves all accounts in a data folder, including those added later.
 func Handler(dir string) http.Handler { return &router{dir: dir, tenants: map[string]*tenant{}} }
 
+// Stop saves what a handler from Handler still keeps in memory. Call it after the server has stopped.
+func Stop(h http.Handler) {
+	r := h.(*router)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, t := range r.tenants {
+		t.meter.stop()
+	}
+}
+
 func (r *router) find(has func(*tenant) bool) (http.Handler, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

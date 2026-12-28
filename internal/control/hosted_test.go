@@ -301,6 +301,13 @@ func TestMeter(t *testing.T) {
 	if n, err := s.Relayed(); n != 1200 || err != nil {
 		t.Errorf("saved %d %v", n, err)
 	}
+	m.Add(100)
+	m.stop()
+	m.Add(100)
+	m.save()
+	if n, err := s.Relayed(); n != 1300 || err != nil {
+		t.Errorf("saved %d %v when stopping", n, err)
+	}
 	m.setLimit(0)
 	if m.Over() {
 		t.Error("over without a limit")

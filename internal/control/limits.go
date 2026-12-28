@@ -91,6 +91,9 @@ type meter struct {
 	used   usage
 	ends   time.Time // when the month in used is over
 	saving bool
+
+	file    sync.Mutex // held while writing
+	stopped bool
 }
 
 func newMeter(dir string) (*meter, error) {
@@ -143,6 +146,27 @@ func (m *meter) Add(n int) {
 }
 
 func (m *meter) save() {
+	m.file.Lock()
+	defer m.file.Unlock()
+	if !m.stopped {
+		m.write()
+	}
+}
+
+// stop saves the count one last time.
+func (m *meter) stop() {
+	m.file.Lock()
+	defer m.file.Unlock()
+	m.mu.Lock()
+	unsaved := m.saving
+	m.mu.Unlock()
+	if unsaved && !m.stopped {
+		m.write()
+	}
+	m.stopped = true
+}
+
+func (m *meter) write() {
 	m.mu.Lock()
 	m.saving = false
 	b, err := json.Marshal(m.used)
