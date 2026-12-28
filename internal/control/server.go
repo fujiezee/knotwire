@@ -78,9 +78,9 @@ func newCertificate() ([]byte, error) {
 }
 
 // handler serves one account.
-func handler(s *Store, account string) (http.Handler, *admin) {
+func handler(s *Store, account string, m *meter) (http.Handler, *admin) {
 	probes := &probes{waiting: map[string]*waiting{}}
-	admin := &admin{store: s, account: account, probes: probes, sessions: map[string]session{}}
+	admin := &admin{store: s, account: account, meter: m, probes: probes, sessions: map[string]session{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+proto.PathJoin, func(w http.ResponseWriter, r *http.Request) {
 		var req proto.JoinRequest
@@ -126,7 +126,7 @@ func handler(s *Store, account string) (http.Handler, *admin) {
 	})
 	mux.HandleFunc("POST "+proto.PathCheck, func(w http.ResponseWriter, r *http.Request) { probes.check(s, w, r) })
 	mux.Handle(proto.PathAdmin, admin)
-	mux.Handle("GET "+relay.Path, relay.NewServer(func(r *http.Request) (relay.Key, error) {
+	packets := relay.NewServer(func(r *http.Request) (relay.Key, error) {
 		text, err := s.Authenticate(bearer(r))
 		if err != nil {
 			return relay.Key{}, err
@@ -136,7 +136,9 @@ func handler(s *Store, account string) (http.Handler, *admin) {
 			return relay.Key{}, err
 		}
 		return relay.Key(b), nil
-	}))
+	})
+	packets.Meter = m
+	mux.Handle("GET "+relay.Path, packets)
 	return mux, admin
 }
 
@@ -160,9 +162,9 @@ func reply(w http.ResponseWriter, v any, err error) {
 		json.NewEncoder(w).Encode(v)
 	case errors.Is(err, ErrBadJoinKey), errors.Is(err, ErrNotFound):
 		http.Error(w, err.Error(), http.StatusUnauthorized)
-	case errors.Is(err, ErrExpired):
+	case errors.Is(err, ErrExpired), errors.Is(err, ErrSuspended):
 		http.Error(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, ErrConflict), errors.Is(err, ErrFull):
+	case errors.Is(err, ErrConflict), errors.Is(err, ErrFull), errors.Is(err, ErrDevices):
 		http.Error(w, err.Error(), http.StatusConflict)
 	default:
 		log.Printf("request failed: %v", err)

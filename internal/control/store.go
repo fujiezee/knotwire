@@ -57,6 +57,10 @@ type state struct {
 	Rules      []Rule `json:"rules,omitempty"`
 	Policy     Policy `json:"policy,omitzero"`
 	Admin      string `json:"admin,omitempty"` // hash of the admin password
+
+	Created   time.Time `json:"created,omitzero"`
+	Limits    Limits    `json:"limits,omitzero"`
+	Suspended bool      `json:"suspended,omitempty"`
 }
 
 // Store keeps the state in one file. Every operation locks and rereads it, so the admin
@@ -76,6 +80,10 @@ func ValidateNetwork(p netip.Prefix) error {
 }
 
 func Init(dir string, network netip.Prefix) (*Store, error) {
+	return create(dir, network, func(*state) {})
+}
+
+func create(dir string, network netip.Prefix, prepare func(*state)) (*Store, error) {
 	if err := ValidateNetwork(network); err != nil {
 		return nil, err
 	}
@@ -89,7 +97,9 @@ func Init(dir string, network netip.Prefix) (*Store, error) {
 		} else if !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
-		return s.save(&state{Network: network, LastAddr: network.Addr(), Policy: Policy{defaultLife, defaultIdle}})
+		st := &state{Network: network, LastAddr: network.Addr(), Policy: Policy{defaultLife, defaultIdle}}
+		prepare(st)
+		return s.save(st)
 	})
 	return s, err
 }
@@ -103,8 +113,10 @@ func Open(dir string) (*Store, error) {
 
 func (s *Store) path() string { return filepath.Join(s.dir, "network.json") }
 
-func (s *Store) locked(f func() error) error {
-	l, err := os.OpenFile(filepath.Join(s.dir, "lock"), os.O_CREATE|os.O_RDWR, 0o600)
+func (s *Store) locked(f func() error) error { return locked(filepath.Join(s.dir, "lock"), f) }
+
+func locked(path string, f func() error) error {
+	l, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return err
 	}
@@ -194,8 +206,14 @@ func (s *Store) Join(r proto.JoinRequest) (resp proto.JoinResponse, err error) {
 		if i < 0 {
 			return ErrBadJoinKey
 		}
+		if st.Suspended {
+			return ErrSuspended
+		}
 		if slices.ContainsFunc(st.Devices, func(d Device) bool { return d.PublicKey == r.PublicKey }) {
 			return ErrConflict
+		}
+		if st.Limits.Devices > 0 && len(st.Devices) >= st.Limits.Devices {
+			return ErrDevices
 		}
 		addr, err := st.nextAddr()
 		if err != nil {
@@ -252,11 +270,15 @@ func (s *Store) Sync(token string, r proto.SyncRequest) (proto.SyncResponse, err
 // Peers returns the same as Sync without recording anything.
 func (s *Store) Peers(token string) (proto.SyncResponse, error) { return s.sync(token, nil) }
 
+// device finds the device that owns token, unless the account is suspended.
 func (st *state) device(token string) (*Device, error) {
 	h := hash(token)
 	i := slices.IndexFunc(st.Devices, func(d Device) bool { return sameHash(d.TokenHash, h) })
 	if i < 0 {
 		return nil, ErrNotFound
+	}
+	if st.Suspended {
+		return nil, ErrSuspended
 	}
 	return &st.Devices[i], nil
 }
@@ -302,16 +324,15 @@ func (s *Store) sync(token string, r *proto.SyncRequest) (resp proto.SyncRespons
 
 // Authenticate returns the public key of the device that owns token.
 func (s *Store) Authenticate(token string) (publicKey string, err error) {
-	h := hash(token)
 	err = s.view(func(st *state) error {
-		i := slices.IndexFunc(st.Devices, func(d Device) bool { return sameHash(d.TokenHash, h) })
-		if i < 0 {
-			return ErrNotFound
+		d, err := st.device(token)
+		if err != nil {
+			return err
 		}
-		if st.expired(&st.Devices[i], s.now()) {
+		if st.expired(d, s.now()) {
 			return ErrExpired
 		}
-		publicKey = st.Devices[i].PublicKey
+		publicKey = d.PublicKey
 		return nil
 	})
 	return publicKey, err

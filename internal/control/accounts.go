@@ -78,6 +78,7 @@ type tenant struct {
 	store   *Store
 	handler http.Handler
 	admin   *admin
+	meter   *meter
 
 	file    os.FileInfo // the version of the store that the hashes come from
 	devices map[string]bool
@@ -99,6 +100,7 @@ func (t *tenant) refresh() error {
 	if err := json.NewDecoder(f).Decode(&st); err != nil {
 		return err
 	}
+	t.meter.setLimit(int64(st.Limits.RelayGB) * gigabyte)
 	t.file, t.devices, t.keys = info, map[string]bool{}, map[string]bool{}
 	for _, d := range st.Devices {
 		t.devices[d.TokenHash] = true
@@ -164,8 +166,16 @@ func (r *router) load() ([]string, error) {
 		t := r.tenants[name]
 		if t == nil {
 			s := newStoreAt(accountDir(r.dir, name))
-			t = &tenant{store: s}
-			t.handler, t.admin = handler(s, name)
+			m, err := newMeter(s.dir)
+			if err != nil {
+				// Count from zero rather than stop the account.
+				log.Printf("account %s: relayed traffic: %v", name, err)
+			}
+			t = &tenant{store: s, meter: m}
+			t.handler, t.admin = handler(s, name, m)
+			if name == DefaultAccount {
+				t.admin.router = r
+			}
 			r.tenants[name] = t
 		}
 	}

@@ -36,14 +36,9 @@ func client(remote string) netip.Prefix {
 	return p
 }
 
-func (l *limiter) blocked(c netip.Prefix) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	f := l.fails[c]
-	return f != nil && f.n >= maxFailures && l.now().Before(f.ends)
-}
-
-func (l *limiter) failed(c netip.Prefix) {
+// begin counts an attempt before its result is known, so attempts at the same time count too.
+// It reports false if the client has to wait.
+func (l *limiter) begin(c netip.Prefix) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -55,11 +50,27 @@ func (l *limiter) failed(c netip.Prefix) {
 	f := l.fails[c]
 	if f == nil {
 		if len(l.fails) >= maxClients {
-			return // the passwords are random; the limit only keeps the noise down
+			for k := range l.fails { // any one
+				delete(l.fails, k)
+				break
+			}
 		}
-		f = &failures{}
+		f = &failures{ends: now.Add(failureSpan)}
 		l.fails[c] = f
+	}
+	if f.n >= maxFailures {
+		return false
 	}
 	f.n++
 	f.ends = now.Add(failureSpan)
+	return true
+}
+
+// passed takes back an attempt that did not fail because of a wrong password.
+func (l *limiter) passed(c netip.Prefix) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if f := l.fails[c]; f != nil && f.n > 0 {
+		f.n--
+	}
 }

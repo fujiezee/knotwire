@@ -70,23 +70,24 @@ func handler(host string, b Backend, public bool, site fs.FS) http.Handler {
 			return
 		}
 		from := client(r.RemoteAddr)
-		if public && action == "sign-in" && limit.blocked(from) {
+		guess := public && (action == "sign-in" || action == "register")
+		if guess && !limit.begin(from) {
 			http.Error(w, "too many attempts", http.StatusTooManyRequests)
 			return
 		}
 		status, answer, err := b.Admin(r.Context(), r.Method, action, session, body)
+		if guess && status != http.StatusUnauthorized {
+			limit.passed(from)
+		}
 		if err != nil {
 			http.Error(w, "server unreachable: "+err.Error(), http.StatusBadGateway)
 			return
-		}
-		if public && action == "sign-in" && status == http.StatusUnauthorized {
-			limit.failed(from)
 		}
 		set := func(value string, age int) {
 			http.SetCookie(w, &http.Cookie{Name: cookie, Value: value, Path: "/", MaxAge: age, HttpOnly: true, Secure: public, SameSite: http.SameSiteStrictMode})
 		}
 		switch {
-		case status == http.StatusOK && action == "sign-in":
+		case status == http.StatusOK && (action == "sign-in" || action == "register"):
 			var s proto.AdminSession
 			if json.Unmarshal(answer, &s) != nil || s.Session == "" {
 				http.Error(w, "unexpected answer from the server", http.StatusBadGateway)

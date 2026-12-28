@@ -42,7 +42,11 @@ const usage = `Usage: knotwire-server <command> [flags]
   version  Show the version
 
   add-account  Create an account with its own separate network: knotwire-server add-account <name>
-  accounts     List accounts
+  accounts     List accounts with their devices and relayed traffic
+  limit        Limit an account: knotwire-server limit --account <name> --devices 10 --relay-gb 5
+               Relayed traffic is counted by calendar month; 0 means no limit
+  suspend      Stop an account without deleting it: knotwire-server suspend --account <name>
+  resume       Let it work again
                Other commands manage another account's network with --account <name>
 
   admin-password  Create a new password for the admin page, which devices open with: knotwire admin
@@ -123,6 +127,46 @@ func run(cmd string, args []string) error {
 		return nil
 	case "accounts":
 		fs.Parse(args)
+		return printAccounts(*dir)
+	case "limit":
+		devices := fs.Int("devices", 0, "most devices, 0 for no limit")
+		relay := fs.Int("relay-gb", 0, "most relayed traffic in a month, 0 for no limit")
+		fs.Parse(args)
+		if fs.NArg() != 0 || fs.NFlag() == 0 {
+			return errWrongArguments
+		}
+		s, err := open(*dir, *account)
+		if err != nil {
+			return err
+		}
+		l, _, err := s.Limits()
+		if err != nil {
+			return err
+		}
+		fs.Visit(func(f *flag.Flag) {
+			switch f.Name {
+			case "devices":
+				l.Devices = *devices
+			case "relay-gb":
+				l.RelayGB = *relay
+			}
+		})
+		if err := s.SetLimits(l); err != nil {
+			return err
+		}
+		return printAccounts(*dir)
+	case "suspend", "resume":
+		fs.Parse(args)
+		if fs.NArg() != 0 || *account == control.DefaultAccount {
+			return errors.New("name an account other than default with --account")
+		}
+		s, err := open(*dir, *account)
+		if err != nil {
+			return err
+		}
+		if err := s.Suspend(cmd == "suspend"); err != nil {
+			return err
+		}
 		return printAccounts(*dir)
 	case "serve":
 		listen := fs.String("listen", ":8440", "address to listen on")
@@ -379,7 +423,7 @@ func printAccounts(dir string) error {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "ACCOUNT\tDEVICES")
+	fmt.Fprintln(w, "ACCOUNT\tDEVICES\tRELAYED THIS MONTH\tSTATE")
 	for _, name := range names {
 		s, err := open(dir, name)
 		if err != nil {
@@ -389,7 +433,25 @@ func printAccounts(dir string) error {
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(w, "%s\t%d\n", name, len(list))
+		limits, suspended, err := s.Limits()
+		if err != nil {
+			return err
+		}
+		relayed, err := s.Relayed()
+		if err != nil {
+			return err
+		}
+		of := func(limit int) string {
+			if limit == 0 {
+				return ""
+			}
+			return fmt.Sprintf(" of %d", limit)
+		}
+		state := "active"
+		if suspended {
+			state = "suspended"
+		}
+		fmt.Fprintf(w, "%s\t%d%s\t%.2f%s GB\t%s\n", name, len(list), of(limits.Devices), float64(relayed)/1e9, of(limits.RelayGB), state)
 	}
 	return w.Flush()
 }
