@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -76,8 +77,7 @@ func install(fs *flag.FlagSet, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = os.Stat(filepath.Join(a.data, "network.json"))
-	first := errors.Is(err, os.ErrNotExist)
+	first := !hasPassword(a.data)
 	setup := []string{"setup", "--data", a.data}
 	changed, wrong := false, false
 	fs.Visit(func(f *flag.Flag) {
@@ -126,6 +126,14 @@ func install(fs *flag.FlagSet, args []string) error {
 	fmt.Printf("\nConnect a device within one hour. Run this on it:\n\n  %s\n\n", joinLine(key))
 	fmt.Println("For another device: sudo knotwire-server key, or \"Add device\" on the admin page (knotwire admin).")
 	return nil
+}
+
+// hasPassword tells an update from a first installation, or from one that failed before the owner saw
+// the password.
+func hasPassword(data string) bool {
+	var network struct{ Admin string }
+	b, err := os.ReadFile(filepath.Join(data, "network.json"))
+	return err == nil && json.Unmarshal(b, &network) == nil && network.Admin != ""
 }
 
 func answers() bool {
