@@ -26,18 +26,6 @@ func defaultData(home string) string {
 
 // serverAccount creates a system user without a login, and its folder.
 func serverAccount() (a account, err error) {
-	if _, err := os.Stat(systemData); errors.Is(err, os.ErrNotExist) {
-		homes := []string{os.Getenv("HOME")}
-		if u, err := user.Lookup(os.Getenv("SUDO_USER")); err == nil {
-			homes = append(homes, u.HomeDir)
-		}
-		for _, h := range homes {
-			old := filepath.Join(h, ".knotwire-server")
-			if _, err := os.Stat(filepath.Join(old, "network.json")); err == nil {
-				return a, fmt.Errorf("there is already a network in %s; to keep it, stop its server and move the folder to %s, or else rename it", old, systemData)
-			}
-		}
-	}
 	u, err := user.Lookup(systemUser)
 	if err != nil {
 		out, err := exec.Command("useradd", "--system", "--user-group", "--no-create-home", "--home-dir", systemData, "--shell", "/usr/sbin/nologin", systemUser).CombinedOutput()
@@ -46,6 +34,18 @@ func serverAccount() (a account, err error) {
 		}
 		if u, err = user.Lookup(systemUser); err != nil {
 			return a, err
+		}
+	}
+	if _, err := os.Stat(systemData); errors.Is(err, os.ErrNotExist) {
+		homes := []string{os.Getenv("HOME")}
+		if u, err := user.Lookup(os.Getenv("SUDO_USER")); err == nil {
+			homes = append(homes, u.HomeDir)
+		}
+		for _, h := range homes {
+			old := filepath.Join(h, ".knotwire-server")
+			if _, err := os.Stat(filepath.Join(old, "network.json")); err == nil {
+				return a, fmt.Errorf("there is already a network in %[1]s. To keep it, stop its server and run this, then install again:\n\n  sudo mv %[1]s %[2]s && sudo chown -R %[3]s: %[2]s\n\nOr rename the folder to start with a new network", old, systemData, systemUser)
+			}
 		}
 	}
 	uid, err1 := strconv.ParseUint(u.Uid, 10, 32)
