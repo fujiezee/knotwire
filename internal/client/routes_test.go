@@ -132,9 +132,7 @@ func TestSubnetRoute(t *testing.T) {
 		_, err = io.Copy(io.Discard, r.Body)
 		return err == nil
 	}
-	if !useOpen() {
-		t.Fatal("no connection")
-	}
+	wait(t, "a connection to keep open", useOpen)
 	must(n.store.Disallow(0, rule))
 	wait(t, "the open connection to end", func() bool { return !useOpen() })
 

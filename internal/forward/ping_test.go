@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -24,7 +25,7 @@ func request(data string) []byte {
 }
 
 func TestPing(t *testing.T) {
-	var behave func(c net.Conn, m []byte)
+	var behave atomic.Value // of func(c net.Conn, m []byte)
 	f, err := New(1280, func(_ context.Context, network string, to netip.AddrPort) (net.Conn, error) {
 		if network != "icmp" || to.Addr().String() != "192.168.5.10" {
 			return nil, errors.New("unexpected connection")
@@ -34,7 +35,7 @@ func TestPing(t *testing.T) {
 			b := make([]byte, 2000)
 			n, err := there.Read(b)
 			if err == nil && checksum(b[:n]) == 0 {
-				behave(there, b[:n])
+				behave.Load().(func(net.Conn, []byte))(there, b[:n])
 			}
 		}()
 		return here, nil
@@ -65,13 +66,13 @@ func TestPing(t *testing.T) {
 	}
 	reply := func(m []byte) []byte { r := bytes.Clone(m); r[0] = echoReply; return r }
 
-	behave = func(c net.Conn, m []byte) {
+	behave.Store(func(c net.Conn, m []byte) {
 		other := reply(m)
 		other[4]++
 		c.Write(m)     // our own request, as seen when pinging this device
 		c.Write(other) // the answer to someone else
 		c.Write(reply(m))
-	}
+	})
 	in := request("some data")
 	r := answers(in)
 	if r == nil {
@@ -82,11 +83,11 @@ func TestPing(t *testing.T) {
 		t.Errorf("wrong answer % x", r)
 	}
 
-	behave = func(c net.Conn, m []byte) { other := reply(m); other[5]++; c.Write(other); c.Write([]byte{0}) }
+	behave.Store(func(c net.Conn, m []byte) { other := reply(m); other[5]++; c.Write(other); c.Write([]byte{0}) })
 	if answers(request("x")) != nil {
 		t.Error("answered for a silent machine")
 	}
-	behave = func(c net.Conn, m []byte) { c.Write(reply(m)) }
+	behave.Store(func(c net.Conn, m []byte) { c.Write(reply(m)) })
 	fragment := request("x")
 	fragment[6] = 0x20
 	short := request("x")
