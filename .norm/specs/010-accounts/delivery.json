@@ -1,0 +1,11 @@
+{
+  "status": "accepted",
+  "spec": "010-accounts",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet for macOS and Linux; go test for all packages; go test -race for internal/control",
+    "Isolation tests: same names, addresses and public keys in two accounts; join keys, rules, removal, checks and relay stay inside one account",
+    "Debian 12: test/nat.sh and test/service.sh; the commands read a copy of the test server's existing data"
+  ],
+  "notes": ["The test server itself has not been updated yet."]
+}
