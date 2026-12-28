@@ -61,7 +61,13 @@ func TestSubnetRoute(t *testing.T) {
 	_, stack, trLaptop, _ := n.device(t, "laptop", true)
 	wait(t, "the tunnel", func() bool { return trLaptop.Path(key(t, gw)) != "" })
 
-	reach := func(a netip.Addr) bool { got, err := get(stack, a, 5*time.Second); return err == nil && got == page }
+	try := func(a netip.Addr, timeout time.Duration) bool {
+		got, err := get(stack, a, timeout)
+		return err == nil && got == page
+	}
+	reach := func(a netip.Addr) bool { return try(a, 5*time.Second) }
+	// With -race on a busy machine, one page can take longer than 5 seconds.
+	arrives := func() bool { return try(machine, 20*time.Second) }
 	closed := func(stage string) {
 		t.Helper()
 		atGw.settle(t)
@@ -88,7 +94,7 @@ func TestSubnetRoute(t *testing.T) {
 	must(n.store.SetRoute("gw", lan, true))
 	closed("without accepting")
 	atLaptop.set(t, engine.Settings{AcceptRoutes: true})
-	wait(t, "the machine", func() bool { return reach(machine) })
+	wait(t, "the machine", arrives)
 
 	udp := func() bool {
 		c, err := stack.DialUDPAddrPort(netip.AddrPort{}, netip.AddrPortFrom(machine, 7))
@@ -118,7 +124,7 @@ func TestSubnetRoute(t *testing.T) {
 	web80, _ := proto.ParsePorts("tcp/80")
 	rule := control.Rule{From: "laptop", To: "192.168.250.10/32", Ports: web80}
 	must(n.store.Allow(rule))
-	wait(t, "the permitted port", func() bool { return reach(machine) })
+	wait(t, "the permitted port", arrives)
 	if udp() {
 		t.Fatal("UDP works without a rule")
 	}
@@ -137,7 +143,7 @@ func TestSubnetRoute(t *testing.T) {
 	wait(t, "the open connection to end", func() bool { return !useOpen() })
 
 	must(n.store.Restrict(false))
-	wait(t, "the machine again", func() bool { return reach(machine) })
+	wait(t, "the machine again", arrives)
 	must(n.store.SetRoute("gw", lan, false))
 	wait(t, "the route to end", func() bool { return !reach(machine) })
 }

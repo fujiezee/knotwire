@@ -42,6 +42,7 @@ for p in $platforms; do
   tar -C "$work" "${owner[@]}" -czf "$out/$name.tar.gz" "$name"
 done
 
+cp scripts/install.sh "$out/"
 cd "$out"
 if command -v sha256sum >/dev/null; then sha256sum -- *.tar.gz; else shasum -a 256 -- *.tar.gz; fi > SHA256SUMS
 cat SHA256SUMS

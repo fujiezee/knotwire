@@ -111,7 +111,7 @@ wait_for 30 "ping" $ping_b
 wait_for 30 "direct path" path_is "directly to 203.0.113"
 
 echo "== Device names"
-resolves() { ip netns exec kw-dev-a getent hosts "$1" | grep -q "^10.77.0.2 "; }
+resolves() { ip netns exec kw-dev-a getent -s hosts:files hosts "$1" | grep -q "^10.77.0.2 "; }
 wait_for 10 "the name" resolves b
 resolves b.knotwire.internal || fail "the full name"
 "$BIN/knotwire" names --state "$WORK/a/device.json" off

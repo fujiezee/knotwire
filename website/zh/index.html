@@ -122,7 +122,7 @@
     <div><dt>子网路由</dt><dd>访问装不了 Knotwire 的机器。</dd><dd><code>knotwire offer 192.168.5.0/24</code></dd></div>
     <div><dt>密钥过期</dt><dd>长期不用的设备自动失去访问权限。</dd><dd><code>knotwire-server renew laptop</code></dd></div>
     <div><dt>连接检查</dt><dd>看到是哪一步失败，以及原因。</dd><dd><code>knotwire check nas:22</code></dd></div>
-    <div><dt>开机自启</dt><dd>开机后在后台连接，不用先登录。</dd><dd><code>sudo knotwire install</code></dd></div>
+    <div><dt>开机自启</dt><dd>开机后在后台连接，不用先登录。</dd><dd><code>knotwire status</code></dd></div>
   </dl>
 </section>
 
@@ -130,26 +130,19 @@
   <h2>安装</h2>
   <ol>
     <li>
-      <h3>在服务器和每台设备上下载</h3>
-      <div class="code"><button data-copied="已复制">复制</button><pre>name=knotwire_$(uname -s | tr A-Z a-z)_$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')
-curl -fLO "https://github.com/fujiezee/knotwire/releases/latest/download/$name.tar.gz"
-curl -fLO https://github.com/fujiezee/knotwire/releases/latest/download/SHA256SUMS
-grep "$name" SHA256SUMS | shasum -a 256 -c    # 必须显示 OK
-tar -xzf "$name.tar.gz"
-sudo mkdir -p /usr/local/bin
-sudo install -m 755 "$name/knotwire" "$name/knotwire-server" /usr/local/bin/</pre></div>
-    </li>
-    <li>
-      <h3>启动服务器</h3>
-      <p>使用有公网 IP 的机器，并开放 8440 端口（TCP 和 UDP）。</p>
-      <div class="code"><button data-copied="已复制">复制</button><pre>knotwire-server init
-knotwire-server serve
-knotwire-server key    # 在另一个终端运行；每台设备一个密钥</pre></div>
+      <h3>设置服务器</h3>
+      <p>使用有公网 IP 的 Linux 机器，并开放 8440 端口（TCP 和 UDP）。服务器会开机自启，并显示添加第一台设备的命令。</p>
+      <div class="code"><button data-copied="已复制">复制</button><pre>curl -fsSL https://github.com/fujiezee/knotwire/releases/latest/download/install.sh | sh -s -- server</pre></div>
     </li>
     <li>
       <h3>连接每台设备</h3>
-      <div class="code"><button data-copied="已复制">复制</button><pre>knotwire join --server 203.0.113.1:8440 &lt;加入密钥&gt;
-sudo knotwire install</pre></div>
+      <p>在 macOS 或 Linux 上运行服务器显示的命令。之后的设备，在管理页点“添加设备”。</p>
+      <div class="code"><button data-copied="已复制">复制</button><pre>curl -fsSL https://github.com/fujiezee/knotwire/releases/latest/download/install.sh | sh -s -- '&lt;加入密钥&gt;'</pre></div>
+    </li>
+    <li>
+      <h3>更新</h3>
+      <p>在服务器或设备上运行，设置会保留。</p>
+      <div class="code"><button data-copied="已复制">复制</button><pre>curl -fsSL https://github.com/fujiezee/knotwire/releases/latest/download/install.sh | sh</pre></div>
     </li>
   </ol>
 </section>

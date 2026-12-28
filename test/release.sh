@@ -17,6 +17,8 @@ cd "$work/out"
 check SHA256SUMS
 [[ $(wc -l < SHA256SUMS) -eq 4 ]] || fail "expected four archives"
 
+sh -n install.sh || fail "install.sh is missing or damaged"
+
 for f in *.tar.gz; do
   name=${f%.tar.gz}
   tar -xzf "$f"

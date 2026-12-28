@@ -66,20 +66,33 @@ func newTestNet(t *testing.T) *testNet {
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	u, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(l.Addr().(*net.TCPAddr).AddrPort()))
-	if err != nil {
-		t.Fatal(err)
-	}
+	l, u := listen(t)
 	go stun.Serve(u)
 	t.Cleanup(func() { u.Close() })
 	srv := control.NewHTTPServer(dir, cert)
 	go srv.ServeTLS(l, "", "")
 	t.Cleanup(func() { srv.Close(); control.Stop(srv.Handler) })
 	return &testNet{dir: dir, store: s, addr: l.Addr().String(), fp: fp}
+}
+
+// listen opens the same port for TCP and UDP. A port that is free for one may be in use for the other.
+func listen(t *testing.T) (net.Listener, *net.UDPConn) {
+	t.Helper()
+	var last error
+	for range 20 {
+		l, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		u, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(l.Addr().(*net.TCPAddr).AddrPort()))
+		if err == nil {
+			return l, u
+		}
+		l.Close()
+		last = err
+	}
+	t.Fatal(last)
+	return nil, nil
 }
 
 func (n *testNet) key(t *testing.T) string {

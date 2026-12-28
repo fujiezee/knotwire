@@ -1,0 +1,5 @@
+{
+  "key": "f3cd625b9f1fa8bb63c9aea46d15271d8b81365c\ngo vet ./...\nGOOS=linux go vet ./...\ngo test ./...\ngo run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...",
+  "result": "pass",
+  "ranAt": "2026-12-28T20:42:28.032Z"
+}
