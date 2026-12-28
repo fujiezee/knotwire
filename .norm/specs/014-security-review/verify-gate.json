@@ -1,5 +1,5 @@
 {
-  "key": "cffc4a551cc522777f281df49e36ccfeca946d74\ngo vet ./...\nGOOS=linux go vet ./...\ngo test ./...\ngo run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...",
+  "key": "cd404813c5ddae16f373a4e7bc1de6879f9bec1c\ngo vet ./...\nGOOS=linux go vet ./...\ngo test ./...\ngo run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...",
   "result": "pass",
-  "ranAt": "2026-12-28T18:10:05.497Z"
+  "ranAt": "2026-12-28T18:10:35.676Z"
 }
