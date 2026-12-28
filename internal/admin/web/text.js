@@ -84,6 +84,7 @@ const serverTexts = {
   "an account name has 3 to 32 lowercase letters, digits and hyphens": "账号名须为 3–32 个小写字母、数字或连字符",
   "a password has at least 10 characters and at most 72 bytes": "密码至少 10 个字符，且不能超过 72 字节",
   "this account is suspended": "该账号已停用，请联系管理员",
+  "too many people are signing in; try again in a moment": "登录的人较多，请稍后再试",
   "wrong password": "密码不对",
 };
 const say = (message) => (lang === "zh" && serverTexts[message]) || message;

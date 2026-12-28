@@ -351,3 +351,25 @@ func TestRelayLimitTakesEffect(t *testing.T) {
 		t.Errorf("accounts %+v", o.Accounts)
 	}
 }
+
+// With all turns taken, a sign-in gets an answer before the server's write timeout.
+func TestBusySignIn(t *testing.T) {
+	h := newHosted(t)
+	for range cap(hashing) {
+		hashing <- struct{}{}
+	}
+	defer func() {
+		for range cap(hashing) {
+			<-hashing
+		}
+	}()
+	start := time.Now()
+	for _, account := range []string{DefaultAccount, "nobody"} {
+		if _, code := h.signIn(account, password); code != http.StatusServiceUnavailable {
+			t.Errorf("%s: %d", account, code)
+		}
+	}
+	if took := time.Since(start); took > 2*hashWait+time.Second {
+		t.Errorf("took %v", took)
+	}
+}

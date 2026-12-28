@@ -99,7 +99,9 @@ func (b *Web) Admin(ctx context.Context, method, action, session string, body []
 		// The same answers as for an account that exists.
 		text := errSignIn.Error()
 		if signIn {
-			checkPassword("", "") // takes as long, too
+			if _, err := checkPassword("", ""); err != nil { // takes as long, too
+				return http.StatusServiceUnavailable, []byte(err.Error()), nil
+			}
 			text = errPassword.Error()
 		}
 		return http.StatusUnauthorized, []byte(text), nil
@@ -143,6 +145,8 @@ func (b *Web) register(ctx context.Context, method string, body []byte) (int, []
 		status = http.StatusUnauthorized
 	case errors.Is(err, errTaken):
 		status = http.StatusConflict
+	case errors.Is(err, errBusy):
+		status = http.StatusServiceUnavailable
 	case !errors.Is(err, errName) && !errors.Is(err, errPasswordLength):
 		return 0, nil, err
 	}
