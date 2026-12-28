@@ -54,6 +54,9 @@ func (s Service) Install(user string, args ...string) error {
 	if err := writeFile(s.definition, strings.NewReader(s.render(user, args)), 0o644); err != nil {
 		return err
 	}
+	if err := s.prepareLog(user); err != nil {
+		return err
+	}
 	return s.start()
 }
 

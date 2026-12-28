@@ -2,7 +2,10 @@ package service
 
 import (
 	"errors"
+	"os"
 	"os/exec"
+	"os/user"
+	"strconv"
 	"time"
 )
 
@@ -45,6 +48,28 @@ func (s Service) stop() error {
 		time.Sleep(200 * time.Millisecond)
 	}
 	return errors.New("the old service did not stop")
+}
+
+// prepareLog creates the log for a service that does not run as root. launchd opens it as that user, who
+// cannot create files in /var/log, and then does not start the program.
+func (s Service) prepareLog(name string) error {
+	if name == "" {
+		return nil
+	}
+	u, err := user.Lookup(name)
+	if err != nil {
+		return err
+	}
+	uid, err1 := strconv.Atoi(u.Uid)
+	gid, err2 := strconv.Atoi(u.Gid)
+	if err := errors.Join(err1, err2); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.log, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	if err != nil {
+		return err
+	}
+	return errors.Join(f.Chown(uid, gid), f.Close())
 }
 
 func (s Service) start() error {

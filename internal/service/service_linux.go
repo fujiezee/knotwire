@@ -37,6 +37,9 @@ func (s Service) stop() error {
 	return command("systemctl", "disable", "--now", s.name)
 }
 
+// prepareLog does nothing, because the journal keeps the log.
+func (s Service) prepareLog(string) error { return nil }
+
 func (s Service) start() error {
 	if err := command("systemctl", "daemon-reload"); err != nil {
 		return err
