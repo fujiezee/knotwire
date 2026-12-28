@@ -15,15 +15,14 @@ An account's owner manages the network in a browser instead of on the server's c
 - Access rules: add, remove, turn restrictions on and off.
 - Connection check for any device.
 - English and Chinese, chosen from the browser's language.
-
 - `knotwire-server serve --web <domain>`: the same page on the internet over HTTPS, signed in to with
   account and password, with a limit on wrong passwords. Added at the owner's request.
-
 - `knotwire-server web` and `web-key`: the public page on a machine other than the server.
 
 ## Out of scope
 
-Several administrators, sign-in with other services, a public website, managing several accounts at once.
+Several administrators, sign-in with other services, opening an account on the page, managing several
+accounts at once.
 
 ## Acceptance
 
