@@ -314,3 +314,40 @@ func TestMeter(t *testing.T) {
 		t.Errorf("last month counts: %d", n)
 	}
 }
+
+// The limit in the store reaches the relay, also for changes while the server runs.
+func TestRelayLimitTakesEffect(t *testing.T) {
+	h := newHosted(t)
+	owner := h.owner()
+	s, err := AddAccount(h.dir, "studio", netip.MustParsePrefix("10.77.0.0/16"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := json.Marshal(usage{Month: month(time.Now()), Bytes: 2 * gigabyte})
+	if err := os.WriteFile(usagePath(s.dir), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	over := func(gb int) bool {
+		t.Helper()
+		if code := h.call("limit", owner, proto.OwnerChange{Account: "studio", RelayGB: gb}, nil); code != 200 {
+			t.Fatalf("limit: %d", code)
+		}
+		// Any device's request makes the server read changed accounts.
+		if _, err := h.web.router.find(func(*tenant) bool { return false }); err != nil {
+			t.Fatal(err)
+		}
+		tenant, err := h.web.router.account("studio")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tenant.meter.Over()
+	}
+	if !over(2) || over(3) || over(0) {
+		t.Error("the relay does not follow the limit")
+	}
+	var o proto.OwnerState
+	h.call("accounts", owner, nil, &o)
+	if len(o.Accounts) != 2 || o.Accounts[1].Relayed != 2*gigabyte || o.Accounts[0].Relayed != 0 {
+		t.Errorf("accounts %+v", o.Accounts)
+	}
+}
