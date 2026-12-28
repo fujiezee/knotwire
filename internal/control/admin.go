@@ -71,6 +71,14 @@ var (
 
 // allowed checks the device and, unless it is signing in, its session.
 func (a *admin) allowed(r *http.Request, signingIn bool) (device string, err error) {
+	if r.Context().Value(fromWeb{}) != nil {
+		return "", a.store.view(func(st *state) error {
+			if signingIn || a.open(st, r, webDevice) {
+				return nil
+			}
+			return errSignIn
+		})
+	}
 	token := bearer(r)
 	return device, a.store.view(func(st *state) error {
 		d, err := st.device(token)
@@ -85,14 +93,19 @@ func (a *admin) allowed(r *http.Request, signingIn bool) (device string, err err
 		if signingIn {
 			return nil
 		}
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		s, ok := a.sessions[hash(r.Header.Get(proto.HeaderSession))]
-		if !ok || now.After(s.ends) || s.device != d.TokenHash || st.Admin == "" || s.password != st.Admin {
+		if !a.open(st, r, d.TokenHash) {
 			return errSignIn
 		}
 		return nil
 	})
+}
+
+// open reports whether the request has a session that belongs to device.
+func (a *admin) open(st *state, r *http.Request, device string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s, ok := a.sessions[hash(r.Header.Get(proto.HeaderSession))]
+	return ok && !a.store.now().After(s.ends) && s.device == device && st.Admin != "" && s.password == st.Admin
 }
 
 func (a *admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -121,9 +134,13 @@ func (a *admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !read(w, r, &req) {
 			return
 		}
-		id, err := a.signIn(hash(bearer(r)), req.Password)
+		owner := hash(bearer(r))
+		if r.Context().Value(fromWeb{}) != nil {
+			owner = webDevice
+		}
+		id, err := a.signIn(owner, req.Password)
 		if errors.Is(err, errPassword) {
-			log.Printf("account %s: %s used a wrong admin password", a.account, device)
+			log.Printf("account %s: wrong admin password%s", a.account, by(device))
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return
 		}
@@ -153,9 +170,16 @@ func (a *admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	log.Printf("account %s: %s used the admin page: %s", a.account, device, action)
+	log.Printf("account %s: admin page%s: %s", a.account, by(device), action)
 	v, err := a.state(device)
 	reply(w, v, err)
+}
+
+func by(device string) string {
+	if device == "" {
+		return ""
+	}
+	return " on " + device
 }
 
 func (a *admin) change(action string, c proto.AdminChange) error {

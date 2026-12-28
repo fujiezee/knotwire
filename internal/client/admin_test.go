@@ -181,3 +181,103 @@ func TestAdminPage(t *testing.T) {
 		t.Errorf("page: %d %v", r.StatusCode, r.Header)
 	}
 }
+
+// The page on the server itself covers all accounts, one at a time.
+func TestPublicAdminPage(t *testing.T) {
+	t.Parallel()
+	n := newTestNet(t)
+	studio, err := control.AddAccount(n.dir, "studio", netip.MustParsePrefix("10.77.0.0/16"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := n.browser(t, n.store, "laptop")
+	n.browser(t, studio, "studio-mac")
+	homePassword, err := n.store.NewAdminPassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	studioPassword, err := studio.NewAdminPassword()
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := admin.Public("example.com", control.NewWeb(control.Handler(n.dir), n.fp, n.addr))
+	from := "192.0.2.1:1000"
+	call := func(action, session, body string) (int, string, string) {
+		t.Helper()
+		method := http.MethodPost
+		if body == "" {
+			method = http.MethodGet
+		}
+		r := httptest.NewRequest(method, "https://example.com/api/"+action, strings.NewReader(body))
+		r.RemoteAddr = from
+		if session != "" {
+			r.AddCookie(&http.Cookie{Name: "__Host-knotwire", Value: session})
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		for _, c := range w.Result().Cookies() {
+			if session = c.Value; !c.Secure || !c.HttpOnly || c.SameSite != http.SameSiteStrictMode {
+				t.Errorf("cookie %v", c)
+			}
+		}
+		return w.Code, w.Body.String(), session
+	}
+	signIn := func(account, password string) (int, string) {
+		t.Helper()
+		b, _ := json.Marshal(proto.AdminSignIn{Account: account, Password: password})
+		code, text, session := call("sign-in", "", string(b))
+		if code != 200 && strings.TrimSpace(text) != "wrong password" {
+			t.Errorf("%s: %d %q", account, code, text)
+		}
+		return code, session
+	}
+	for account, password := range map[string]string{"studio": homePassword, "default": studioPassword, "nobody": homePassword, "../x": homePassword} {
+		if code, _ := signIn(account, password); code != 401 {
+			t.Errorf("signed in to %s: %d", account, code)
+		}
+	}
+	_, a := signIn("default", homePassword)
+	_, b := signIn("studio", studioPassword)
+	if _, text, _ := call("state", a, ""); !strings.Contains(text, `"laptop"`) || strings.Contains(text, "studio") {
+		t.Errorf("default sees %s", text)
+	}
+	if _, text, _ := call("state", b, ""); !strings.Contains(text, `"studio-mac"`) || strings.Contains(text, `"laptop"`) {
+		t.Errorf("studio sees %s", text)
+	}
+	_, id, _ := strings.Cut(b, ".")
+	for _, forged := range []string{"default." + id, id, "studio.", "nobody." + id, "."} {
+		if code, _, _ := call("state", forged, ""); code != 401 {
+			t.Errorf("session %q: %d", forged, code)
+		}
+	}
+	// A public session does not work with a device's token, and the page takes no tokens.
+	if code, _ := home.do("state", nil, func(r *http.Request) {
+		_, id, _ := strings.Cut(a, ".")
+		r.Header.Set("Cookie", "knotwire-"+r.URL.Port()+"="+id)
+	}); code != 401 {
+		t.Errorf("a public session on a device: %d", code)
+	}
+	if code, text, _ := call("key", b, "{}"); code != 200 || !strings.Contains(text, n.addr) {
+		t.Errorf("key: %d %s", code, text)
+	}
+	studio.NewAdminPassword()
+	if code, _, _ := call("state", b, ""); code != 401 {
+		t.Errorf("after a new password: %d", code)
+	}
+
+	from = "198.51.100.1:1000"
+	for range 10 {
+		signIn("default", "wrong")
+	}
+	good, _ := json.Marshal(proto.AdminSignIn{Account: "default", Password: homePassword})
+	if code, _, _ := call("sign-in", "", string(good)); code != 429 {
+		t.Errorf("after many attempts: %d", code)
+	}
+	if code, _, _ := call("state", a, ""); code != 200 {
+		t.Errorf("an open session is blocked: %d", code)
+	}
+	from = "198.51.100.2:1000"
+	if code, _ := signIn("default", homePassword); code != 200 {
+		t.Errorf("another client is blocked: %d", code)
+	}
+}

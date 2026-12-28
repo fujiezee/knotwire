@@ -13,6 +13,8 @@ const (
 )
 
 type AdminSignIn struct {
+	// Account is only used on the server's own page. Elsewhere the device decides.
+	Account  string `json:"account,omitempty"`
 	Password string `json:"password"`
 }
 

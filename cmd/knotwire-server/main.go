@@ -1,11 +1,13 @@
-// Command knotwire-server coordinates the devices of one Knotwire network.
+// Command knotwire-server coordinates the devices of Knotwire networks.
 package main
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"net/http"
@@ -19,6 +21,9 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"golang.org/x/crypto/acme/autocert"
+
+	"github.com/fujiezee/knotwire/internal/admin"
 	"github.com/fujiezee/knotwire/internal/control"
 	"github.com/fujiezee/knotwire/internal/proto"
 	"github.com/fujiezee/knotwire/internal/stun"
@@ -116,8 +121,9 @@ func run(cmd string, args []string) error {
 		return printAccounts(*dir)
 	case "serve":
 		listen := fs.String("listen", ":8440", "address to listen on")
+		domain := fs.String("web", "", "also serve the admin page to the internet at this domain, on ports 80 and 443")
 		fs.Parse(args)
-		return serve(*dir, *listen)
+		return serve(*dir, *listen, *domain)
 	case "key":
 		ttl := fs.Duration("ttl", time.Hour, "how long the key is valid")
 		fs.Parse(args)
@@ -438,11 +444,30 @@ func open(dir, account string) (*control.Store, error) {
 	return s, err
 }
 
-func serve(dir, listen string) error {
+// webServers serve the admin page at domain. The certificate comes from Let's Encrypt, which
+// checks over these ports that the domain leads here.
+func webServers(dir, domain string, page http.Handler) (secure, plain *http.Server) {
+	m := &autocert.Manager{
+		Prompt:     autocert.AcceptTOS,
+		HostPolicy: autocert.HostWhitelist(domain),
+		Cache:      autocert.DirCache(filepath.Join(dir, "certificates")),
+	}
+	conf := m.TLSConfig()
+	conf.MinVersion = tls.VersionTLS12
+	server := func(addr string, h http.Handler) *http.Server {
+		return &http.Server{
+			Addr: addr, Handler: h, TLSConfig: conf, MaxHeaderBytes: 16 << 10, ErrorLog: log.New(io.Discard, "", 0),
+			ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 40 * time.Second, IdleTimeout: time.Minute,
+		}
+	}
+	return server(":443", page), server(":80", m.HTTPHandler(nil))
+}
+
+func serve(dir, listen, domain string) error {
 	if _, err := open(dir, control.DefaultAccount); err != nil {
 		return err
 	}
-	cert, _, err := control.Certificate(dir)
+	cert, fingerprint, err := control.Certificate(dir)
 	if err != nil {
 		return err
 	}
@@ -463,16 +488,30 @@ func serve(dir, listen string) error {
 		}
 	}()
 	srv := control.NewHTTPServer(dir, cert)
+	servers := []*http.Server{srv}
+	failed := make(chan error, 3)
+	if domain != "" {
+		_, port, _ := net.SplitHostPort(l.Addr().String())
+		web := control.NewWeb(srv.Handler, fingerprint, net.JoinHostPort(domain, port))
+		secure, plain := webServers(dir, domain, admin.Public(domain, web))
+		servers = append(servers, secure, plain)
+		go func() { failed <- secure.ListenAndServeTLS("", "") }()
+		go func() { failed <- plain.ListenAndServe() }()
+		log.Printf("admin page at https://%s", domain)
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go func() {
 		<-ctx.Done()
 		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		srv.Shutdown(c)
+		for _, s := range servers {
+			s.Shutdown(c)
+		}
 	}()
 	log.Printf("listening on %s (TCP and UDP)", l.Addr())
-	if err := srv.ServeTLS(l, "", ""); !errors.Is(err, http.ErrServerClosed) {
+	go func() { failed <- srv.ServeTLS(l, "", "") }()
+	if err := <-failed; !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
 	return nil

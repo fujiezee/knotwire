@@ -13,7 +13,8 @@
 <main id="login" hidden>
   <form id="login-form">
     <h1><img src="icon.svg" alt="" width="28" height="28">Knotwire</h1>
-    <label><span data-t="password"></span><input name="password" type="password" autocomplete="current-password" required autofocus></label>
+    <label id="login-account" hidden><span data-t="account"></span><input name="account" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+    <label><span data-t="password"></span><input name="password" type="password" autocomplete="current-password" required></label>
     <button class="primary" data-t="signIn"></button>
     <p class="error" role="alert"></p>
   </form>

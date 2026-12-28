@@ -78,8 +78,9 @@ func newCertificate() ([]byte, error) {
 }
 
 // handler serves one account.
-func handler(s *Store, account string) http.Handler {
+func handler(s *Store, account string) (http.Handler, *admin) {
 	probes := &probes{waiting: map[string]*waiting{}}
+	admin := &admin{store: s, account: account, probes: probes, sessions: map[string]session{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+proto.PathJoin, func(w http.ResponseWriter, r *http.Request) {
 		var req proto.JoinRequest
@@ -124,7 +125,7 @@ func handler(s *Store, account string) http.Handler {
 		reply(w, resp, err)
 	})
 	mux.HandleFunc("POST "+proto.PathCheck, func(w http.ResponseWriter, r *http.Request) { probes.check(s, w, r) })
-	mux.Handle(proto.PathAdmin, &admin{store: s, account: account, probes: probes, sessions: map[string]session{}})
+	mux.Handle(proto.PathAdmin, admin)
 	mux.Handle("GET "+relay.Path, relay.NewServer(func(r *http.Request) (relay.Key, error) {
 		text, err := s.Authenticate(bearer(r))
 		if err != nil {
@@ -136,7 +137,7 @@ func handler(s *Store, account string) http.Handler {
 		}
 		return relay.Key(b), nil
 	}))
-	return mux
+	return mux, admin
 }
 
 func bearer(r *http.Request) string {

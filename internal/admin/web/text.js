@@ -1,6 +1,7 @@
 "use strict";
 const texts = {
   en: {
+    account: "Account", tooMany: "Too many attempts. Try again in 15 minutes.", wrongAccount: "Wrong account or password",
     password: "Admin password", signIn: "Sign in", signOut: "Sign out", wrongPassword: "Wrong password",
     devices: "Devices", routes: "Subnet routes", rules: "Access rules", check: "Connection check",
     name: "Name", address: "Address", status: "Status", access: "Access", network: "Network", through: "Through",
@@ -21,10 +22,11 @@ const texts = {
     restrictTitle: "Turn restrictions on?", restrictText: "Every connection without a rule is blocked within seconds. There are {0} rules.",
     turnOn: "Turn on", anyone: "All devices", portsHint: "all, or tcp/22,udp/5000-5010",
     keyValid: "The key works once, within {0} minutes.", install: "1. Install", join: "2. Join and connect",
-    unreachable: "Cannot reach Knotwire on this device. Is knotwire admin still running?", noReport: "The device did not report in time.",
+    unreachable: "Cannot reach Knotwire", noReport: "The device did not report in time.",
     connected: "Connected to {0} in {1} ms", connectFail: "Cannot connect to {0}: {1}", working: "Checking…",
   },
   zh: {
+    account: "账号", tooMany: "尝试次数过多，请 15 分钟后再试。", wrongAccount: "账号或密码不对",
     password: "管理员密码", signIn: "登录", signOut: "退出登录", wrongPassword: "密码不对",
     devices: "设备", routes: "子网路由", rules: "访问规则", check: "连接检查",
     name: "名称", address: "地址", status: "状态", access: "有效期", network: "网段", through: "经由设备",
@@ -45,7 +47,7 @@ const texts = {
     restrictTitle: "开启访问限制？", restrictText: "几秒内，没有规则的连接都会被拦截。当前有 {0} 条规则。",
     turnOn: "开启", anyone: "所有设备", portsHint: "all，或 tcp/22,udp/5000-5010",
     keyValid: "密钥只能使用一次，{0} 分钟内有效。", install: "1. 安装", join: "2. 加入并连接",
-    unreachable: "无法连接本机的 Knotwire，knotwire admin 是否还在运行？", noReport: "该设备未及时返回结果。",
+    unreachable: "无法连接 Knotwire", noReport: "该设备未及时返回结果。",
     connected: "已连接 {0}，用时 {1} 毫秒", connectFail: "无法连接 {0}：{1}", working: "正在检查…",
   },
 };

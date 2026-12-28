@@ -1,6 +1,6 @@
 "use strict";
 const $ = (s, root = document) => root.querySelector(s);
-let state = null;
+let state = null, accounts = false;
 
 // el builds elements from text only, so names from the network can never become markup.
 function el(tag, attrs = {}, ...children) {
@@ -33,7 +33,7 @@ function showLogin(message = "") {
   $("#app").hidden = true;
   $("#login").hidden = false;
   $("#login .error").textContent = message;
-  $("#login input").focus();
+  $(accounts ? "[name=account]" : "[name=password]", $("#login")).focus();
 }
 
 function notice(message = "") {
@@ -234,11 +234,11 @@ $("#login-form").addEventListener("submit", async (e) => {
   const f = e.target;
   $(".primary", f).disabled = true;
   try {
-    await api("sign-in", { password: f.password.value.trim() });
+    await api("sign-in", { account: f.account.value.trim(), password: f.password.value.trim() });
     f.reset();
     await refresh();
   } catch (err) {
-    $(".error", f).textContent = err.message === "wrong password" ? t("wrongPassword") : err.message;
+    $(".error", f).textContent = err.status === 429 ? t("tooMany") : err.message === "wrong password" ? t(accounts ? "wrongAccount" : "wrongPassword") : err.message;
   } finally {
     $(".primary", f).disabled = false;
   }
@@ -305,5 +305,9 @@ document.documentElement.lang = lang;
 for (const e of document.querySelectorAll("[data-t]")) e.textContent = t(e.dataset.t);
 $("#rule-form [name=ports]").title = t("portsHint");
 tab();
-refresh();
+api("page", null, "GET").then((p) => {
+  accounts = p.accounts;
+  $("#login-account").hidden = !accounts;
+  $("[name=account]").required = accounts;
+}, () => {}).then(refresh);
 setInterval(() => { if (state && !document.hidden && !$("#dialog").open) refresh(); }, 5000);

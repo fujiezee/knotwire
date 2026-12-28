@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -26,16 +27,29 @@ type Backend interface {
 
 const maxBody = 16 << 10
 
-// Handler serves the page at host, such as 127.0.0.1:8441. The browser keeps the session in a
-// cookie that scripts cannot read. The device's own token never reaches the browser.
-func Handler(host string, b Backend) http.Handler {
+// Handler serves the page on a device at host, such as 127.0.0.1:8441. The browser keeps the
+// session in a cookie that scripts cannot read. The device's own token never reaches the browser.
+func Handler(host string, b Backend) http.Handler { return handler(host, b, false) }
+
+// Public serves the page on the server at an HTTPS domain. Signing in also needs the account.
+func Public(domain string, b Backend) http.Handler { return handler(domain, b, true) }
+
+func handler(host string, b Backend, public bool) http.Handler {
 	web, err := fs.Sub(files, "web")
 	if err != nil {
 		panic(err)
 	}
 	_, port, _ := net.SplitHostPort(host)
 	cookie := "knotwire-" + port // browsers share cookies between ports
+	if public {
+		cookie = "__Host-knotwire"
+	}
+	limit := &limiter{fails: map[netip.Prefix]*failures{}, now: time.Now}
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/page", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]bool{"accounts": public})
+	})
 	mux.Handle("/", http.FileServerFS(web))
 	mux.HandleFunc("/api/{action}", func(w http.ResponseWriter, r *http.Request) {
 		action, session := r.PathValue("action"), ""
@@ -46,13 +60,21 @@ func Handler(host string, b Backend) http.Handler {
 		if !ok {
 			return
 		}
+		from := client(r.RemoteAddr)
+		if public && action == "sign-in" && limit.blocked(from) {
+			http.Error(w, "too many attempts", http.StatusTooManyRequests)
+			return
+		}
 		status, answer, err := b.Admin(r.Context(), r.Method, action, session, body)
 		if err != nil {
 			http.Error(w, "server unreachable: "+err.Error(), http.StatusBadGateway)
 			return
 		}
+		if public && action == "sign-in" && status == http.StatusUnauthorized {
+			limit.failed(from)
+		}
 		set := func(value string, age int) {
-			http.SetCookie(w, &http.Cookie{Name: cookie, Value: value, Path: "/", MaxAge: age, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			http.SetCookie(w, &http.Cookie{Name: cookie, Value: value, Path: "/", MaxAge: age, HttpOnly: true, Secure: public, SameSite: http.SameSiteStrictMode})
 		}
 		switch {
 		case status == http.StatusOK && action == "sign-in":
@@ -89,12 +111,15 @@ func Handler(host string, b Backend) http.Handler {
 	sameOrigin := http.NewCrossOriginProtection().Handler(mux)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Another name for this address means that a website points its own domain here.
-		if r.Host != host && r.Host != "localhost:"+port {
-			http.Error(w, "open http://"+host, http.StatusMisdirectedRequest)
+		if r.Host != host && (public || r.Host != "localhost:"+port) {
+			http.Error(w, "this page has another address", http.StatusMisdirectedRequest)
 			return
 		}
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
+		if public {
+			h.Set("Strict-Transport-Security", "max-age=31536000")
+		}
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
 		h.Set("Cache-Control", "no-store")
