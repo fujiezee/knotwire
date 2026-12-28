@@ -12,6 +12,7 @@ Reviewed at `ed92074` (v0.4.0 plus a change to a test). Severity assumes the tru
 | 6 | Low | `knotwire check` prints text from another device without cleaning it | Fixed |
 | 7 | Low | Names and errors from the coordination server reach the client's log without cleaning | Open |
 | 8 | Low | A device can make the server write to disk on every sync by changing its addresses | Open |
+| 9 | Low | Someone who knows the password of an account can sign in again and again, which slows down others | Open |
 
 ## 1. Go and libraries
 
@@ -39,9 +40,10 @@ The file was renamed first and then given to the user by its path. A program run
 hard link to another file there in between, and so become its owner. The file now changes hands before
 it gets its name. Found by reading; there is no test, because it needs root.
 
-## 7 and 8
+## 7, 8 and 9
 
-Both need the server or a member of the network to be hostile, and give no access. Left for a later job.
+These need the server or a member of the network to be hostile, and give no access. An account that does
+8 or 9 can be suspended. Left for a later job.
 
 ## Checked, nothing found
 
@@ -53,5 +55,4 @@ fragments and connection tracking; subnet routes and forwarding; the hosts file;
 ## Not checked
 
 The live server's configuration, wireguard-go and gVisor themselves, `test/service.sh` (it changes the
-installed service). A second reviewer has not looked at the code yet: Codex did not start, because its API
-key is not set.
+installed service). Both reviews were done by the same agent, so a second opinion is still worth having.

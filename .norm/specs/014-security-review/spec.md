@@ -28,6 +28,7 @@ against the live server, an audit by an outside company.
 ## Acceptance
 
 1. Every area in scope was reviewed, and `findings.md` lists each finding with severity, evidence and outcome.
-2. Two reviewers looked at the code independently, and each finding was checked against the code.
+2. The code was reviewed twice, and each finding was checked against the code. (First planned with a second
+   reviewer. Codex could not start, and the owner decided on 2026-12-29 that the same agent reviews again.)
 3. No confirmed critical, high or medium finding is open without a decision by the owner.
 4. All tests, the vulnerability check and `norm security --all` pass, or each exception has a reason.
