@@ -52,7 +52,9 @@ func (a *admin) signIn(device, password string) (string, error) {
 	if err := a.store.view(func(st *state) error { current, suspended = st.Admin, st.Suspended; return nil }); err != nil {
 		return "", err
 	}
-	if !checkPassword(current, password) {
+	if ok, err := checkPassword(current, password); err != nil {
+		return "", err
+	} else if !ok {
 		return "", errPassword
 	}
 	if suspended {

@@ -38,6 +38,10 @@ public key. It can see who talks to whom and how much, but not the contents.
 
 Two devices that are both behind symmetric NATs always use the relay.
 
+Two devices that start a WireGuard handshake at the same moment cancel each other's, and can keep doing
+so when the relay is slow. The device with the larger key therefore holds the other's handshake back
+for up to 1.5 seconds while it waits for the answer to its own.
+
 ## Trust model
 
 A join key contains a one-time secret and the fingerprint of the server's TLS certificate. The
@@ -71,8 +75,8 @@ does not appear in server logs. Creating the account and marking the invitation 
 one lock.
 
 - **Limits.** Joining checks the number of devices. The relay counts the bytes it sends for each account
-  and month, and drops packets once the limit is reached. The count is saved every 10 seconds, so a
-  crash can lose that much.
+  and month, and drops packets once the limit is reached. The count is saved every 10 seconds and
+  when the server stops, so only a crash can lose some of it.
 - **Suspension.** The server refuses the devices and the admin page. Clients then disconnect. A modified
   client could keep an existing direct connection, because the server is not part of it.
 - **Passwords.** People choose these, so they are stored with bcrypt. Two are checked at a time, and a

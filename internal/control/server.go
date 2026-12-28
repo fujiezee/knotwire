@@ -166,6 +166,8 @@ func reply(w http.ResponseWriter, v any, err error) {
 		http.Error(w, err.Error(), http.StatusForbidden)
 	case errors.Is(err, ErrConflict), errors.Is(err, ErrFull), errors.Is(err, ErrDevices):
 		http.Error(w, err.Error(), http.StatusConflict)
+	case errors.Is(err, errBusy):
+		http.Error(w, err.Error(), http.StatusServiceUnavailable)
 	default:
 		log.Printf("request failed: %v", err)
 		http.Error(w, "server error", http.StatusInternalServerError)

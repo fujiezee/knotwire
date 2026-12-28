@@ -301,6 +301,13 @@ func TestMeter(t *testing.T) {
 	if n, err := s.Relayed(); n != 1200 || err != nil {
 		t.Errorf("saved %d %v", n, err)
 	}
+	m.Add(100)
+	m.stop()
+	m.Add(100)
+	m.save()
+	if n, err := s.Relayed(); n != 1300 || err != nil {
+		t.Errorf("saved %d %v when stopping", n, err)
+	}
 	m.setLimit(0)
 	if m.Over() {
 		t.Error("over without a limit")
@@ -349,5 +356,27 @@ func TestRelayLimitTakesEffect(t *testing.T) {
 	h.call("accounts", owner, nil, &o)
 	if len(o.Accounts) != 2 || o.Accounts[1].Relayed != 2*gigabyte || o.Accounts[0].Relayed != 0 {
 		t.Errorf("accounts %+v", o.Accounts)
+	}
+}
+
+// With all turns taken, a sign-in gets an answer before the server's write timeout.
+func TestBusySignIn(t *testing.T) {
+	h := newHosted(t)
+	for range cap(hashing) {
+		hashing <- struct{}{}
+	}
+	defer func() {
+		for range cap(hashing) {
+			<-hashing
+		}
+	}()
+	start := time.Now()
+	for _, account := range []string{DefaultAccount, "nobody"} {
+		if _, code := h.signIn(account, password); code != http.StatusServiceUnavailable {
+			t.Errorf("%s: %d", account, code)
+		}
+	}
+	if took := time.Since(start); took > 2*hashWait+time.Second {
+		t.Errorf("took %v", took)
 	}
 }

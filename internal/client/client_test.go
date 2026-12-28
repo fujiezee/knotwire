@@ -78,7 +78,7 @@ func newTestNet(t *testing.T) *testNet {
 	t.Cleanup(func() { u.Close() })
 	srv := control.NewHTTPServer(dir, cert)
 	go srv.ServeTLS(l, "", "")
-	t.Cleanup(func() { srv.Close() })
+	t.Cleanup(func() { srv.Close(); control.Stop(srv.Handler) })
 	return &testNet{dir: dir, store: s, addr: l.Addr().String(), fp: fp}
 }
 
