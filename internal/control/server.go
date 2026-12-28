@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/fujiezee/knotwire/internal/limit"
 	"github.com/fujiezee/knotwire/internal/proto"
 	"github.com/fujiezee/knotwire/internal/relay"
 )
@@ -80,7 +81,7 @@ func newCertificate() ([]byte, error) {
 // handler serves one account.
 func handler(s *Store, account string, m *meter) (http.Handler, *admin) {
 	probes := &probes{waiting: map[string]*waiting{}}
-	admin := &admin{store: s, account: account, meter: m, probes: probes, sessions: map[string]session{}}
+	admin := &admin{store: s, account: account, meter: m, probes: probes, sessions: map[string]session{}, attempts: limit.New[string](s.now)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+proto.PathJoin, func(w http.ResponseWriter, r *http.Request) {
 		var req proto.JoinRequest

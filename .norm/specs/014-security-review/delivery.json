@@ -1,0 +1,16 @@
+{
+  "status": "accepted",
+  "spec": "014-security-review",
+  "acceptedAt": "2026-12-29",
+  "verification": [
+    "go vet for macOS and Linux; go test and go test -race for all packages",
+    "govulncheck for macOS and Linux: no known vulnerability",
+    "test/release.sh on macOS; test/nat.sh on Debian 12 with linux/arm64 programs",
+    "Findings 2 and 3 were reproduced by tests before they were fixed"
+  ],
+  "notes": [
+    "The fixes reach the hosted server and devices only with the next release.",
+    "test/service.sh was not run, because it changes the installed service.",
+    "Low findings 7, 8 and 9 are open."
+  ]
+}

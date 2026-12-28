@@ -116,7 +116,7 @@ func Join(ctx context.Context, path, server, name, joinKey string) (*State, erro
 	if err := s.check(); err != nil {
 		return nil, err
 	}
-	return s, s.save(path)
+	return s, s.save(path, -1, -1)
 }
 
 // Save writes changed settings. A running client picks them up by itself.
@@ -125,22 +125,19 @@ func (s *State) Save(path string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.save(path); err != nil {
-		return err
-	}
 	// With sudo the file must still belong to the person who joined.
 	if o, ok := old.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 {
-		return os.Lchown(path, int(o.Uid), int(o.Gid))
+		return s.save(path, int(o.Uid), int(o.Gid))
 	}
-	return nil
+	return s.save(path, -1, -1)
 }
 
-func (s *State) save(path string) error {
+func (s *State) save(path string, uid, gid int) error {
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err
 	}
-	return control.WriteFile(path, b)
+	return control.WriteFileAs(path, b, uid, gid)
 }
 
 func (s *State) Settings() engine.Settings {

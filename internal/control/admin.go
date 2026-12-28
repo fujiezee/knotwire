@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/fujiezee/knotwire/internal/limit"
 	"github.com/fujiezee/knotwire/internal/proto"
 )
 
@@ -44,7 +45,13 @@ type admin struct {
 
 	mu       sync.Mutex
 	sessions map[string]session // by hash
+
+	// attempts counts wrong passwords by device, and by session for changes of the password. The
+	// public page counts sign-ins by address itself.
+	attempts *limit.Limiter[string]
 }
+
+const tooMany = "too many attempts"
 
 func (a *admin) signIn(device, password string) (string, error) {
 	var current string
@@ -148,8 +155,14 @@ func (a *admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		owner := hash(bearer(r))
 		if r.Context().Value(fromWeb{}) != nil {
 			owner = webDevice
+		} else if !a.attempts.Begin(owner) {
+			http.Error(w, tooMany, http.StatusTooManyRequests)
+			return
 		}
 		id, err := a.signIn(owner, req.Password)
+		if !errors.Is(err, errPassword) {
+			a.attempts.Passed(owner)
+		}
 		if errors.Is(err, errPassword) {
 			log.Printf("account %s: wrong admin password%s", a.account, by(device))
 			http.Error(w, err.Error(), http.StatusUnauthorized)
@@ -172,7 +185,15 @@ func (a *admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !read(w, r, &req) {
 			return
 		}
+		session := hash(r.Header.Get(proto.HeaderSession))
+		if !a.attempts.Begin(session) {
+			http.Error(w, tooMany, http.StatusTooManyRequests)
+			return
+		}
 		err := a.store.changePassword(req.Current, req.Password)
+		if !errors.Is(err, errPassword) {
+			a.attempts.Passed(session)
+		}
 		if errors.Is(err, errPassword) || errors.Is(err, errPasswordLength) {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return

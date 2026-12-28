@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"golang.zx2c4.com/wireguard/tun"
 
@@ -338,7 +339,13 @@ func check(ctx context.Context, path, target string) error {
 		if !c.OK {
 			result = "FAIL"
 		}
-		fmt.Printf("%-5s %s: %s\n", result, c.Name, c.Detail)
+		// The text can come from another device, so it must not control the terminal.
+		fmt.Printf("%-5s %s\n", result, strings.Map(func(r rune) rune {
+			if !unicode.IsPrint(r) {
+				return '?'
+			}
+			return r
+		}, c.Name+": "+c.Detail))
 	})
 }
 

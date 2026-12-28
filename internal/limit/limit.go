@@ -1,7 +1,7 @@
-package admin
+// Package limit slows down those who keep using wrong passwords.
+package limit
 
 import (
-	"net/netip"
 	"sync"
 	"time"
 )
@@ -12,11 +12,15 @@ const (
 	maxClients  = 10000
 )
 
-// limiter slows down clients that keep using wrong passwords.
-type limiter struct {
+// Limiter counts the wrong attempts of each client. K tells the clients apart.
+type Limiter[K comparable] struct {
 	mu    sync.Mutex
-	fails map[netip.Prefix]*failures
+	fails map[K]*failures
 	now   func() time.Time
+}
+
+func New[K comparable](now func() time.Time) *Limiter[K] {
+	return &Limiter[K]{fails: map[K]*failures{}, now: now}
 }
 
 type failures struct {
@@ -24,21 +28,9 @@ type failures struct {
 	ends time.Time
 }
 
-// client is an IPv4 address, or an IPv6 network, because one client has many addresses in it.
-func client(remote string) netip.Prefix {
-	a, _ := netip.ParseAddrPort(remote)
-	ip := a.Addr().Unmap().WithZone("")
-	bits := 64
-	if ip.Is4() {
-		bits = 32
-	}
-	p, _ := ip.Prefix(bits)
-	return p
-}
-
-// begin counts an attempt before its result is known, so attempts at the same time count too.
+// Begin counts an attempt before its result is known, so attempts at the same time count too.
 // It reports false if the client has to wait.
-func (l *limiter) begin(c netip.Prefix) bool {
+func (l *Limiter[K]) Begin(c K) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	now := l.now()
@@ -66,8 +58,8 @@ func (l *limiter) begin(c netip.Prefix) bool {
 	return true
 }
 
-// passed takes back an attempt that did not fail because of a wrong password.
-func (l *limiter) passed(c netip.Prefix) {
+// Passed takes back an attempt that did not fail because of a wrong password.
+func (l *Limiter[K]) Passed(c K) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if f := l.fails[c]; f != nil && f.n > 0 {
