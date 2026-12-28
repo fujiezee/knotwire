@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "008-releases",
-  "featureDirectory": ".norm/specs/008-releases",
-  "branch": "feat/releases",
+  "feature": "009-route-tools",
+  "featureDirectory": ".norm/specs/009-route-tools",
+  "branch": "feat/route-tools",
   "source": "norm-do"
 }

@@ -164,7 +164,7 @@ func (e *Engine) each(f func(key, field, value string)) error {
 // routing: each peer gets one address inside the network, and private networks only if this
 // device accepts routes.
 func (e *Engine) Apply(r proto.SyncResponse, s Settings) error {
-	if err := e.filter.set(r.Access, e.forwarded(r.Routes, s)); err != nil {
+	if err := e.filter.set(r.Access, e.forwarded(r.Routes, s), r.Limits...); err != nil {
 		return err
 	}
 	want := map[transport.Key]proto.Peer{}

@@ -26,6 +26,8 @@ import (
 // ErrRejected means the server no longer accepts this device or key.
 var ErrRejected = errors.New("the server rejected this device")
 
+var errNotFound = errors.New("server: not found")
+
 // ErrExpired means the device keeps its place, but has no access until the owner renews it.
 var ErrExpired = errors.New("this device's access has expired; ask the owner to renew it on the server")
 
@@ -144,6 +146,9 @@ func (a *API) call(ctx context.Context, method, path string, in, out any) error 
 		if resp.StatusCode == http.StatusForbidden {
 			return ErrExpired
 		}
+		if resp.StatusCode == http.StatusNotFound {
+			return errNotFound
+		}
 		return fmt.Errorf("server: %s", strings.TrimSpace(string(msg)))
 	}
 	return json.NewDecoder(body).Decode(out)
@@ -153,8 +158,22 @@ func (a *API) Join(ctx context.Context, req proto.JoinRequest) (r proto.JoinResp
 	return r, a.call(ctx, http.MethodPost, proto.PathJoin, req, &r)
 }
 
-func (a *API) Sync(ctx context.Context, endpoints []netip.AddrPort, offers []netip.Prefix) (r proto.SyncResponse, err error) {
-	return r, a.call(ctx, http.MethodPost, proto.PathSync, proto.SyncRequest{Endpoints: endpoints, Filters: true, Offers: offers}, &r)
+func (a *API) Sync(ctx context.Context, endpoints []netip.AddrPort, offers []netip.Prefix, results []proto.ProbeResult) (r proto.SyncResponse, err error) {
+	return r, a.call(ctx, http.MethodPost, proto.PathSync, proto.SyncRequest{
+		Endpoints: endpoints, Filters: true, Offers: offers, RouteTools: true, Results: results,
+	}, &r)
+}
+
+// Check waits longer than other calls, because the server may have to ask a gateway.
+func (a *API) Check(ctx context.Context, to netip.AddrPort) (r proto.CheckResponse, err error) {
+	patient := *a.http
+	patient.Timeout = 30 * time.Second
+	b := &API{base: a.base, token: a.token, tls: a.tls, http: &patient}
+	err = b.call(ctx, http.MethodPost, proto.PathCheck, proto.CheckRequest{To: to}, &r)
+	if errors.Is(err, errNotFound) {
+		err = errors.New("the server is too old for this command")
+	}
+	return r, err
 }
 
 func (a *API) Peers(ctx context.Context) (r proto.SyncResponse, err error) {

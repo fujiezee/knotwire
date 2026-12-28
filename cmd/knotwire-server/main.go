@@ -47,7 +47,9 @@ const usage = `Usage: knotwire-server <command> [flags]
 
   routes     List networks behind devices
   approve    Let devices use a network: knotwire-server approve <device> <network>
+             Add --for laptop,phone to let only those devices use it
   unapprove  Withdraw that: knotwire-server unapprove <device> <network>
+  check      See if a device may connect: knotwire-server check <device> <address>:<port>
 `
 
 func main() {
@@ -135,8 +137,48 @@ func run(cmd string, args []string) error {
 			return err
 		}
 		return s.Remove(fs.Arg(0))
-	case "routes", "approve", "unapprove":
+	case "check":
 		fs.Parse(args)
+		s, err := open(*dir)
+		if err != nil {
+			return err
+		}
+		if fs.NArg() != 2 {
+			return errWrongArguments
+		}
+		to, err := netip.ParseAddrPort(fs.Arg(1))
+		if err != nil || !to.Addr().Is4() || to.Port() == 0 {
+			return errors.New("give an IPv4 address with a port, such as 192.168.5.10:22")
+		}
+		steps, err := s.Check(fs.Arg(0), to)
+		if err != nil {
+			return err
+		}
+		for _, c := range steps {
+			if !c.OK {
+				fmt.Printf("%-5s %s: %s\n", "FAIL", c.Name, c.Detail)
+				return errors.New("the connection is not possible")
+			}
+			fmt.Printf("%-5s %s: %s\n", "ok", c.Name, c.Detail)
+		}
+		return nil
+	case "routes", "approve", "unapprove":
+		var users []string
+		if cmd == "approve" {
+			fs.Func("for", "only these devices may use the network, separated by commas", func(v string) error {
+				users = strings.Split(v, ",")
+				return nil
+			})
+		}
+		fs.Parse(args)
+		if fs.NArg() > 2 { // flags after the network
+			names := fs.Args()[:2]
+			fs.Parse(fs.Args()[2:])
+			if fs.NArg() != 0 {
+				return errWrongArguments
+			}
+			fs.Parse(append([]string{"--"}, names...))
+		}
 		s, err := open(*dir)
 		if err != nil {
 			return err
@@ -148,7 +190,7 @@ func run(cmd string, args []string) error {
 			if err != nil {
 				return err
 			}
-			if err := s.SetRoute(fs.Arg(0), p, cmd == "approve"); err != nil {
+			if err := s.SetRoute(fs.Arg(0), p, cmd == "approve", users...); err != nil {
 				return err
 			}
 		default:
@@ -250,7 +292,7 @@ func printRoutes(s *control.Store) error {
 		return err
 	}
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NETWORK\tDEVICE\tSTATE")
+	fmt.Fprintln(w, "NETWORK\tDEVICE\tFOR\tSTATE")
 	for _, r := range routes {
 		state := "waiting for approval"
 		if r.Approved && r.Offered {
@@ -258,7 +300,19 @@ func printRoutes(s *control.Store) error {
 		} else if r.Approved {
 			state = "approved, but no longer offered"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", r.Network, r.Device, state)
+		users := "all devices"
+		switch {
+		case !r.Approved:
+			users = "-"
+		case r.Limited && len(r.Users) == 0:
+			users = "no device"
+		case r.Limited:
+			users = strings.Join(r.Users, ", ")
+		}
+		if r.Outdated && r.Approved {
+			state = "closed until the client on " + r.Device + " is updated"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", r.Network, r.Device, users, state)
 	}
 	return w.Flush()
 }

@@ -39,6 +39,10 @@ type SyncRequest struct {
 	Filters bool `json:"filters"`
 	// Offers are the networks this device can forward to.
 	Offers []netip.Prefix `json:"offers,omitempty"`
+	// RouteTools says that this client enforces Limits and answers Probes.
+	RouteTools bool `json:"route_tools,omitempty"`
+	// Results answer earlier probes.
+	Results []ProbeResult `json:"results,omitempty"`
 }
 
 type SyncResponse struct {
@@ -46,6 +50,9 @@ type SyncResponse struct {
 	Access Access `json:"access"`
 	// Routes are the receiver's own offers that the owner approved.
 	Routes []netip.Prefix `json:"routes,omitempty"`
+	// Limits are the routes that only some devices may use.
+	Limits []RouteLimit `json:"limits,omitempty"`
+	Probes []Probe      `json:"probes,omitempty"`
 	// Expires is when the receiver loses access. Zero means never.
 	Expires time.Time `json:"expires,omitzero"`
 }

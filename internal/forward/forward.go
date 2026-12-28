@@ -32,8 +32,29 @@ const (
 	udpBuffer   = 64 << 10
 )
 
-// Dial opens a connection on the local network. network is "tcp" or "udp".
+// Dial opens a connection on the local network. network is "tcp", "udp" or "icmp". With "icmp"
+// the port is 0, and the connection carries ICMP messages.
 type Dial func(ctx context.Context, network string, to netip.AddrPort) (net.Conn, error)
+
+// System is the Dial that uses this device's own connections. "icmp" needs root.
+func System(ctx context.Context, network string, to netip.AddrPort) (net.Conn, error) {
+	if network == "icmp" {
+		c, err := (&net.Dialer{}).DialContext(ctx, "ip4:icmp", to.Addr().String())
+		if err != nil {
+			return nil, err
+		}
+		return icmpConn{c.(*net.IPConn)}, nil
+	}
+	return (&net.Dialer{}).DialContext(ctx, network, to.String())
+}
+
+// icmpConn reads messages without the IP header, which IPConn.Read leaves in place.
+type icmpConn struct{ *net.IPConn }
+
+func (c icmpConn) Read(b []byte) (int, error) {
+	n, _, err := c.ReadFromIP(b)
+	return n, err
+}
 
 type Forwarder struct {
 	stack *stack.Stack
@@ -42,13 +63,12 @@ type Forwarder struct {
 	ctx   context.Context
 	stop  context.CancelFunc
 	slots chan struct{}
+	pings chan struct{}
 }
 
 func New(mtu int, dial Dial) (*Forwarder, error) {
 	if dial == nil {
-		dial = func(ctx context.Context, network string, to netip.AddrPort) (net.Conn, error) {
-			return (&net.Dialer{}).DialContext(ctx, network, to.String())
-		}
+		dial = System
 	}
 	f := &Forwarder{
 		stack: stack.New(stack.Options{
@@ -58,6 +78,7 @@ func New(mtu int, dial Dial) (*Forwarder, error) {
 		link:  channel.New(1024, uint32(mtu), ""),
 		dial:  dial,
 		slots: make(chan struct{}, maxConns),
+		pings: make(chan struct{}, maxPings),
 	}
 	f.ctx, f.stop = context.WithCancel(context.Background())
 	sack := tcpip.TCPSACKEnabled(true)
@@ -90,8 +111,12 @@ func (f *Forwarder) Close() {
 	f.stack.Close()
 }
 
-// In takes an IPv4 packet from the tunnel. It copies b.
+// In takes an IPv4 packet without options from the tunnel. It copies b.
 func (f *Forwarder) In(b []byte) {
+	if b[9] == icmpProtocol {
+		f.ping(b)
+		return
+	}
 	p := stack.NewPacketBuffer(stack.PacketBufferOptions{Payload: buffer.MakeWithData(b)})
 	f.link.InjectInbound(header.IPv4ProtocolNumber, p)
 	p.DecRef()

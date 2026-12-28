@@ -78,6 +78,7 @@ func newCertificate() ([]byte, error) {
 }
 
 func Handler(s *Store) http.Handler {
+	probes := &probes{waiting: map[string]*waiting{}}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST "+proto.PathJoin, func(w http.ResponseWriter, r *http.Request) {
 		var req proto.JoinRequest
@@ -107,13 +108,21 @@ func Handler(s *Store) http.Handler {
 			http.Error(w, "too many networks offered", http.StatusBadRequest)
 			return
 		}
+		if len(req.Results) > proto.MaxProbes {
+			http.Error(w, "too many results", http.StatusBadRequest)
+			return
+		}
 		resp, err := s.Sync(bearer(r), req)
+		if err == nil {
+			resp.Probes = probes.exchange(hash(bearer(r)), req.Results)
+		}
 		reply(w, resp, err)
 	})
 	mux.HandleFunc("GET "+proto.PathSync, func(w http.ResponseWriter, r *http.Request) {
 		resp, err := s.Peers(bearer(r))
 		reply(w, resp, err)
 	})
+	mux.HandleFunc("POST "+proto.PathCheck, func(w http.ResponseWriter, r *http.Request) { probes.check(s, w, r) })
 	mux.Handle("GET "+relay.Path, relay.NewServer(func(r *http.Request) (relay.Key, error) {
 		text, err := s.Authenticate(bearer(r))
 		if err != nil {

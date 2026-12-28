@@ -30,7 +30,7 @@ func (r Rule) networks(from string, d *Device) (out []netip.Prefix) {
 	if err != nil || from == d.Name || r.From != Anyone && r.From != from {
 		return nil
 	}
-	for _, p := range d.routes() {
+	for _, p := range d.routesFor(from) {
 		if p.Overlaps(to) {
 			if to.Bits() > p.Bits() {
 				p = to

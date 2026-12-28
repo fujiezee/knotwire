@@ -37,6 +37,10 @@ type Device struct {
 
 	Offers   []netip.Prefix `json:"offers,omitempty"`
 	Approved []netip.Prefix `json:"approved,omitempty"`
+	// Users names the only devices that may use an approved network. A network without an
+	// entry is open to all, one with an empty entry to none.
+	Users      map[string][]string `json:"users,omitempty"`
+	RouteTools bool                `json:"route_tools,omitempty"` // the client enforces Users
 
 	Expires  time.Time `json:"expires,omitzero"`
 	NoExpiry bool      `json:"no_expiry,omitempty"` // exempt from the policy
@@ -244,26 +248,35 @@ func (s *Store) Sync(token string, r proto.SyncRequest) (proto.SyncResponse, err
 // Peers returns the same as Sync without recording anything.
 func (s *Store) Peers(token string) (proto.SyncResponse, error) { return s.sync(token, nil) }
 
-func (s *Store) sync(token string, r *proto.SyncRequest) (resp proto.SyncResponse, err error) {
+func (st *state) device(token string) (*Device, error) {
 	h := hash(token)
+	i := slices.IndexFunc(st.Devices, func(d Device) bool { return sameHash(d.TokenHash, h) })
+	if i < 0 {
+		return nil, ErrNotFound
+	}
+	return &st.Devices[i], nil
+}
+
+func (s *Store) sync(token string, r *proto.SyncRequest) (resp proto.SyncResponse, err error) {
 	err = s.view(func(st *state) error {
-		i := slices.IndexFunc(st.Devices, func(d Device) bool { return sameHash(d.TokenHash, h) })
-		if i < 0 {
-			return ErrNotFound
+		d, err := st.device(token)
+		if err != nil {
+			return err
 		}
-		d, now := &st.Devices[i], s.now()
+		now := s.now()
 		// Before recording the visit, so an idle device cannot renew itself.
 		if st.expired(d, now) {
 			return ErrExpired
 		}
 		stale := now.Sub(d.LastSeen) > time.Minute
-		if r != nil && (stale || d.Filters != r.Filters || !slices.Equal(d.Offers, r.Offers) || !slices.Equal(d.Endpoints, r.Endpoints)) {
+		if r != nil && (stale || d.Filters != r.Filters || d.RouteTools != r.RouteTools || !slices.Equal(d.Offers, r.Offers) || !slices.Equal(d.Endpoints, r.Endpoints)) {
 			d.Endpoints, d.Filters, d.Offers, d.LastSeen = r.Endpoints, r.Filters, r.Offers, now
+			d.RouteTools = r.RouteTools
 			if err := s.save(st); err != nil {
 				return err
 			}
 		}
-		resp.Access, resp.Routes = st.access(d), d.routes()
+		resp.Access, resp.Routes, resp.Limits = st.access(d), d.routes(), st.limits(d)
 		if !d.NoExpiry {
 			resp.Expires = d.Expires
 		}
@@ -271,10 +284,10 @@ func (s *Store) sync(token string, r *proto.SyncRequest) (resp proto.SyncRespons
 		if st.Restricted && !d.Filters {
 			return nil // it would accept everything, so it gets no peers
 		}
-		for j, o := range st.Devices {
-			if j != i && !st.expired(&o, now) && st.connected(d, &o) {
+		for _, o := range st.Devices {
+			if o.Name != d.Name && !st.expired(&o, now) && st.connected(d, &o) {
 				p := o.Peer
-				p.Routes = o.routes()
+				p.Routes = o.routesFor(d.Name)
 				resp.Peers = append(resp.Peers, p)
 			}
 		}
@@ -309,6 +322,11 @@ func (s *Store) Remove(name string) error {
 		}
 		// A new device could take the same name, and must not inherit the rules.
 		st.Rules = slices.DeleteFunc(st.Rules, func(r Rule) bool { return r.From == name || r.To == name })
+		for _, d := range st.Devices {
+			for p, users := range d.Users {
+				d.Users[p] = slices.DeleteFunc(users, func(u string) bool { return u == name })
+			}
+		}
 		return nil
 	})
 }

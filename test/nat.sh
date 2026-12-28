@@ -221,11 +221,38 @@ lan 30 && cmp "$WORK/got" "$WORK/www/file" || fail "download from the local netw
 for n in 1 20; do # 20: larger than the MTU, so it travels in fragments
 	ip netns exec kw-dev-a python3 "$WORK/udp.py" ask $n || fail "UDP with $((n * 250)) bytes"
 done
+lan_ping() { ip netns exec kw-dev-a ping -c 1 -W 2 "$1"; }
+check() { ip netns exec kw-dev-a "$BIN/knotwire" check --state "$WORK/a/device.json" "$1" >"$WORK/check" 2>&1; }
+explains() { ! check "$1" && grep -qE "$2" "$WORK/check" || { cat "$WORK/check"; fail "check $1 does not say: $2"; }; }
+lan_ping 192.168.50.10 >/dev/null || fail "ping to the local network"
+lan_ping 192.168.50.99 >/dev/null && fail "a missing machine answered a ping"
+check 192.168.50.10:80 || { cat "$WORK/check"; fail "check of a working connection"; }
+grep -q "through lan2 (192.168.50.1)" "$WORK/check" || fail "check does not name the interface"
+explains 192.168.50.10:81 "^FAIL +b: .*refused"
+explains 192.168.51.10:80 "^FAIL +network:"
+
+key=$("$BIN/knotwire-server" key --data "$WORK/server")
+mkdir -p "$WORK/c"
+ip netns exec kw-dev-a "$BIN/knotwire" join --state "$WORK/c/device.json" --server 203.0.113.1:8440 --name c "$key" >/dev/null
+"$BIN/knotwire-server" approve --data "$WORK/server" b 192.168.50.0/24 --for c | grep -qE "b +c +approved" || fail "the list of devices is not shown"
+wait_for 15 "the network to close for a" not routed
+ip -n kw-dev-a route add 192.168.50.0/24 dev knotwire0 # what a modified client could do
+not lan || fail "the network is open to a device that is not on the list"
+ip -n kw-dev-a route del 192.168.50.0/24 dev knotwire0
+explains 192.168.50.10:80 "^FAIL +network: no network"
+"$BIN/knotwire-server" approve --data "$WORK/server" b 192.168.50.0/24 --for c,a >/dev/null
+wait_for 15 "the network to open for a" lan 10
+
 rules allow a 192.168.50.10/32 udp/7
 rules restrict on
 wait_for 15 "the web server to be blocked" not lan
 ip netns exec kw-dev-a python3 "$WORK/udp.py" ask 1 || fail "the rule does not let UDP through"
+lan_ping 192.168.50.10 >/dev/null || fail "ping to an address with a rule"
+lan_ping 192.168.50.1 >/dev/null && fail "ping to an address without a rule"
+explains 192.168.50.10:80 "^FAIL +access rules:"
 device a accept-routes off
 wait_for 15 "the route to end" not routed
+rules restrict off
+explains 192.168.50.10:80 "accept-routes on"
 
 echo "PASS"

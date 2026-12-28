@@ -94,9 +94,24 @@ knotwire-server approve office-mac 192.168.5.0/24      # on the server
 knotwire accept-routes on                              # on each device that needs it
 ```
 
-If the device file belongs to root, use `sudo` for `offer` and `accept-routes`. This carries TCP
-and UDP, but not ping. Without restrictions, every device may use an approved network. With
-them, add rules such as `allow laptop 192.168.5.10/32 tcp/22`.
+If the device file belongs to root, use `sudo` for `offer` and `accept-routes`. This carries TCP,
+UDP and ping. Every device may use an approved network, unless you name the ones that may:
+
+```bash
+knotwire-server approve office-mac 192.168.5.0/24 --for laptop,phone
+```
+
+Rules such as `allow laptop 192.168.5.10/32 tcp/22` narrow this down further when restrictions
+are on.
+
+When a connection does not work, `check` goes through everything it needs and names what is
+missing:
+
+```bash
+knotwire check 192.168.5.10:22                    # on the device that wants to connect
+knotwire check nas:22
+knotwire-server check laptop 192.168.5.10:22      # on the server, with more detail
+```
 
 Devices connect directly when their routers allow it, and through the server otherwise. The log
 of `knotwire up` shows which. The service logs to `/var/log/knotwire.log` on macOS and to
