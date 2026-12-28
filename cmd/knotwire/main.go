@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/http"
 	"net/netip"
 	"os"
 	"os/signal"
@@ -20,6 +21,7 @@ import (
 
 	"golang.zx2c4.com/wireguard/tun"
 
+	"github.com/fujiezee/knotwire/internal/admin"
 	"github.com/fujiezee/knotwire/internal/client"
 	"github.com/fujiezee/knotwire/internal/engine"
 	"github.com/fujiezee/knotwire/internal/names"
@@ -37,6 +39,7 @@ const usage = `Usage: knotwire <command> [flags]
   uninstall  Stop, and no longer connect at boot (needs root)
   status     List the devices in the network
   check      Find out why a connection does not work: knotwire check <address or device>:<port>
+  admin      Open the admin page of this network on this device
   version    Show the version
 
   names          Use device names, as in ssh <name>: knotwire names on|off
@@ -118,6 +121,10 @@ func run(ctx context.Context, cmd string, args []string) error {
 	case "routes", "accept-routes", "offer":
 		fs.Parse(args)
 		return routes(ctx, *path, cmd, fs.Args())
+	case "admin":
+		listen := fs.String("listen", "127.0.0.1:8441", "address of the page on this device")
+		fs.Parse(args)
+		return adminPage(ctx, *path, *listen)
 	case "check":
 		fs.Parse(args)
 		if fs.NArg() != 1 {
@@ -285,6 +292,36 @@ func routes(ctx context.Context, path, cmd string, args []string) error {
 		}
 	}
 	return w.Flush()
+}
+
+func adminPage(ctx context.Context, path, listen string) error {
+	a, err := netip.ParseAddrPort(listen)
+	if err != nil || !a.Addr().IsLoopback() {
+		return errors.New("the page can only be on this device, such as 127.0.0.1:8441")
+	}
+	s, err := client.Load(path)
+	if err != nil {
+		return err
+	}
+	api, err := s.API()
+	if err != nil {
+		return err
+	}
+	l, err := net.Listen("tcp", listen)
+	if err != nil {
+		return err
+	}
+	host := l.Addr().String()
+	srv := &http.Server{Handler: admin.Handler(host, client.Admin{State: s, API: api}), ReadHeaderTimeout: 5 * time.Second}
+	go func() {
+		<-ctx.Done()
+		srv.Close()
+	}()
+	fmt.Printf("Admin page: http://%s\nPress Ctrl+C to close it.\n", host)
+	if err := srv.Serve(l); !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }
 
 func check(ctx context.Context, path, target string) error {

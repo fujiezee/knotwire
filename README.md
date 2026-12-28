@@ -86,6 +86,30 @@ knotwire-server devices --account studio
 
 Commands without `--account` manage the network that `init` created.
 
+You can manage a network in the browser instead of with commands. Create a password on the server,
+then open the page on any device of the network:
+
+```bash
+knotwire-server admin-password    # shows a new password once; add --account studio for others
+knotwire admin                    # on a device; opens at http://127.0.0.1:8441
+```
+
+The server can also offer the page on the internet, for signing in with an account and its password:
+
+```bash
+knotwire-server serve --web knotwire.example.com
+```
+
+The domain must lead to the server, and ports 80 and 443 must be open. The certificate comes from
+Let's Encrypt, whose terms you accept with this option. The first account is called `default`.
+
+The page can also run on another machine, which needs nothing but a key:
+
+```bash
+knotwire-server web-key > web-key      # on the server; move the file to the other machine
+knotwire-server web --domain knotwire.example.com --server 203.0.113.1:8440 --key-file web-key
+```
+
 By default every device can reach every other one. To allow only what you list, on the server:
 
 ```bash

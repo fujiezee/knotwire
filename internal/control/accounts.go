@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/fujiezee/knotwire/internal/proto"
@@ -76,6 +77,7 @@ func Accounts(dir string) (names []string, err error) {
 type tenant struct {
 	store   *Store
 	handler http.Handler
+	admin   *admin
 
 	file    os.FileInfo // the version of the store that the hashes come from
 	devices map[string]bool
@@ -121,6 +123,34 @@ func Handler(dir string) http.Handler { return &router{dir: dir, tenants: map[st
 func (r *router) find(has func(*tenant) bool) (http.Handler, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	names, err := r.load()
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range names {
+		t := r.tenants[name]
+		if err := t.refresh(); err != nil {
+			// One damaged account must not stop the others.
+			log.Printf("account %s: %v", name, err)
+			continue
+		}
+		if has(t) {
+			return t.handler, nil
+		}
+	}
+	return nil, nil
+}
+
+// account returns nil if there is no such account.
+func (r *router) account(name string) (*tenant, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, err := r.load()
+	return r.tenants[name], err
+}
+
+// load matches the tenants with the accounts in the data folder.
+func (r *router) load() ([]string, error) {
 	names, err := Accounts(r.dir)
 	if err != nil {
 		return nil, err
@@ -134,22 +164,19 @@ func (r *router) find(has func(*tenant) bool) (http.Handler, error) {
 		t := r.tenants[name]
 		if t == nil {
 			s := newStoreAt(accountDir(r.dir, name))
-			t = &tenant{store: s, handler: handler(s, name)}
+			t = &tenant{store: s}
+			t.handler, t.admin = handler(s, name)
 			r.tenants[name] = t
 		}
-		if err := t.refresh(); err != nil {
-			// One damaged account must not stop the others.
-			log.Printf("account %s: %v", name, err)
-			continue
-		}
-		if has(t) {
-			return t.handler, nil
-		}
 	}
-	return nil, nil
+	return names, nil
 }
 
 func (r *router) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	if strings.HasPrefix(req.URL.Path, proto.PathWeb) {
+		r.serveWeb(w, req)
+		return
+	}
 	refused := ErrNotFound
 	token := hash(bearer(req))
 	has := func(t *tenant) bool { return t.devices[token] }

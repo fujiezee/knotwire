@@ -1,0 +1,12 @@
+{
+  "status": "accepted",
+  "spec": "011-web-admin",
+  "acceptedAt": "2026-12-28",
+  "verification": [
+    "go vet for macOS and Linux; go test for all packages; go test -race for internal/control, internal/admin and the admin tests of internal/client",
+    "Debian 12: test/nat.sh and test/service.sh",
+    "Page on a device: every function used in a real browser, in Chinese, on desktop and mobile sizes",
+    "Public page: certificate, redirect, sign-in, state, join key, sign-out and refused cross-site request over the internet; login form in a real browser"
+  ],
+  "notes": ["On a server with 512 MB of memory test/nat.sh ran into its time limit; it passed on one with 1 GB."]
+}

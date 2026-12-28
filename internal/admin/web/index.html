@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Knotwire</title>
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+<script src="text.js" defer></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+<main id="login" hidden>
+  <form id="login-form">
+    <h1><img src="icon.svg" alt="" width="28" height="28">Knotwire</h1>
+    <label id="login-account" hidden><span data-t="account"></span><input name="account" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
+    <label><span data-t="password"></span><input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="primary" data-t="signIn"></button>
+    <p class="error" role="alert"></p>
+  </form>
+</main>
+
+<div id="app" hidden>
+  <header>
+    <div class="bar">
+      <strong><img src="icon.svg" alt="" width="22" height="22">Knotwire</strong>
+      <span id="account"></span>
+      <button id="sign-out" class="quiet" data-t="signOut"></button>
+    </div>
+    <nav>
+      <a href="#devices" data-t="devices"></a>
+      <a href="#routes" data-t="routes"></a>
+      <a href="#rules" data-t="rules"></a>
+      <a href="#check" data-t="check"></a>
+    </nav>
+  </header>
+  <p id="notice" role="alert" hidden></p>
+
+  <section id="devices">
+    <div class="title"><h2 data-t="devices"></h2><button id="add" class="primary" data-t="addDevice"></button></div>
+    <div class="table"><table>
+      <thead><tr><th data-t="name"></th><th data-t="address"></th><th data-t="status"></th><th data-t="access"></th><th></th></tr></thead>
+      <tbody id="device-list"></tbody>
+    </table></div>
+  </section>
+
+  <section id="routes">
+    <div class="title"><h2 data-t="routes"></h2></div>
+    <div class="table"><table>
+      <thead><tr><th data-t="network"></th><th data-t="through"></th><th data-t="openTo"></th><th data-t="status"></th><th></th></tr></thead>
+      <tbody id="route-list"></tbody>
+    </table></div>
+  </section>
+
+  <section id="rules">
+    <div class="title"><h2 data-t="rules"></h2>
+      <label class="switch"><input id="restrict" type="checkbox"><span data-t="restrict"></span></label></div>
+    <p id="rules-state" class="hint"></p>
+    <div class="table"><table>
+      <thead><tr><th data-t="from"></th><th data-t="to"></th><th data-t="ports"></th><th></th></tr></thead>
+      <tbody id="rule-list"></tbody>
+    </table></div>
+    <form id="rule-form" class="row">
+      <label><span data-t="from"></span><select name="from"></select></label>
+      <label><span data-t="to"></span><input name="to" list="targets" required placeholder="nas, 192.168.5.0/24" autocomplete="off"><datalist id="targets"></datalist></label>
+      <label><span data-t="ports"></span><input name="ports" required value="all" autocomplete="off"></label>
+      <button data-t="addRule"></button>
+    </form>
+  </section>
+
+  <section id="check">
+    <div class="title"><h2 data-t="check"></h2></div>
+    <form id="check-form" class="row">
+      <label><span data-t="from"></span><select name="device"></select></label>
+      <label><span data-t="target"></span><input name="to" required placeholder="192.168.5.10:22" autocomplete="off"></label>
+      <button class="primary" data-t="run"></button>
+    </form>
+    <ol id="steps" aria-live="polite"></ol>
+  </section>
+</div>
+
+<dialog id="dialog">
+  <form method="dialog">
+    <h2></h2>
+    <div class="body"></div>
+    <p class="error" role="alert"></p>
+    <div class="actions"><button value="cancel" formnovalidate data-t="cancel"></button><button class="primary" value="ok"></button></div>
+  </form>
+</dialog>
+</body>
+</html>
