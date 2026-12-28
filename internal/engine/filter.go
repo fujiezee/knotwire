@@ -61,9 +61,10 @@ type filter struct {
 	mu        sync.Mutex
 	access    proto.Access
 	grants    map[netip.Addr][]proto.Grant
-	routes    []netip.Prefix     // networks this device forwards to
-	fwd       *forward.Forwarder // started with the first route
-	flows     map[flow]time.Time // when each expires
+	routes    []netip.Prefix                // networks this device forwards to
+	limits    map[netip.Prefix][]netip.Addr // the only devices that may use a route
+	fwd       *forward.Forwarder            // started with the first route
+	flows     map[flow]time.Time            // when each expires
 	nextSweep time.Time
 	now       func() time.Time
 }
@@ -117,14 +118,18 @@ func (f *filter) Close() error {
 	return err
 }
 
-func (f *filter) set(a proto.Access, routes []netip.Prefix) error {
+func (f *filter) set(a proto.Access, routes []netip.Prefix, limits ...proto.RouteLimit) error {
 	grants := map[netip.Addr][]proto.Grant{}
 	for _, g := range a.Grants {
 		grants[g.From] = append(grants[g.From], g)
 	}
+	only := map[netip.Prefix][]netip.Addr{}
+	for _, l := range limits {
+		only[l.Network] = l.From
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.access, f.grants, f.routes = a, grants, nil
+	f.access, f.grants, f.routes, f.limits = a, grants, nil, only
 	if len(routes) > 0 && f.fwd == nil {
 		select {
 		case <-f.closed:
@@ -346,9 +351,27 @@ func (f *filter) refresh(k flow, flags uint8) bool {
 // forwards decides about packets for other addresses. Only connections from peers go through,
 // never answers: a network behind this device cannot open connections to peers.
 func (f *filter) forwards(p packet) bool {
-	return (p.protocol == protoTCP || p.protocol == protoUDP) &&
-		slices.ContainsFunc(f.routes, func(r netip.Prefix) bool { return r.Contains(p.dst) }) &&
-		(!f.access.Restricted || p.fragment || f.granted(p))
+	if !slices.ContainsFunc(f.routes, func(r netip.Prefix) bool {
+		from, limited := f.limits[r]
+		return r.Contains(p.dst) && (!limited || slices.Contains(from, p.src))
+	}) {
+		return false
+	}
+	switch p.protocol {
+	case protoTCP, protoUDP:
+		return !f.access.Restricted || p.fragment || f.granted(p)
+	case protoICMP: // ping works for addresses that have any rule
+		return !p.fragment && p.icmp == 8 && (!f.access.Restricted ||
+			slices.ContainsFunc(f.grants[p.src], func(g proto.Grant) bool { return g.To.IsValid() && g.To.Contains(p.dst) }))
+	}
+	return false
+}
+
+// forwardsTo reports whether a is on a network this device forwards to.
+func (f *filter) forwardsTo(a netip.Addr) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.ContainsFunc(f.routes, func(r netip.Prefix) bool { return r.Contains(a) })
 }
 
 func (f *filter) accepts(p packet) bool {

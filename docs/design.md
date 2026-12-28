@@ -108,6 +108,21 @@ network stack and opens a new one from itself. System forwarding, firewall and N
 as they are, it works the same on macOS and Linux, and machines on the network see the gateway as
 the sender. They cannot open connections to devices.
 
+The owner can limit a network to some devices. The server announces it only to those, and the
+gateway refuses packets from others, because a modified client could send them anyway. If the
+client on the gateway is too old to do that, the server does not let it forward the network.
+Removing a device from the network also removes it from these lists. An empty list means nobody.
+
+Pings are not answered by the gateway itself. It sends its own ping and answers after the machine
+did, so a ping shows whether the machine is there. This needs root on the gateway, which the
+client has anyway.
+
+`knotwire check` asks the server which condition for a connection fails. A device that may not use
+a network is not told that it exists; the owner sees the full reason on the server. For a machine
+behind a gateway, the server passes the target to the gateway with its next sync, and the gateway
+tries to connect. The server asks only for targets that the device is allowed to reach, and the
+gateway accepts only addresses on networks it forwards to.
+
 A device does not accept a route that
 
 - is not a private IPv4 network, or overlaps the Knotwire network;

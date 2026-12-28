@@ -36,6 +36,7 @@ const usage = `Usage: knotwire <command> [flags]
   install    Connect now and at every boot (needs root)
   uninstall  Stop, and no longer connect at boot (needs root)
   status     List the devices in the network
+  check      Find out why a connection does not work: knotwire check <address or device>:<port>
   version    Show the version
 
   names          Use device names, as in ssh <name>: knotwire names on|off
@@ -117,6 +118,12 @@ func run(ctx context.Context, cmd string, args []string) error {
 	case "routes", "accept-routes", "offer":
 		fs.Parse(args)
 		return routes(ctx, *path, cmd, fs.Args())
+	case "check":
+		fs.Parse(args)
+		if fs.NArg() != 1 {
+			return errors.New("usage: knotwire check <address or device>:<port>")
+		}
+		return check(ctx, *path, fs.Arg(0))
 	case "status":
 		fs.Parse(args)
 		return status(ctx, *path)
@@ -278,6 +285,24 @@ func routes(ctx context.Context, path, cmd string, args []string) error {
 		}
 	}
 	return w.Flush()
+}
+
+func check(ctx context.Context, path, target string) error {
+	s, err := client.Load(path)
+	if err != nil {
+		return err
+	}
+	api, err := s.API()
+	if err != nil {
+		return err
+	}
+	return client.Check(ctx, api, s, target, client.System, func(c proto.CheckStep) {
+		result := "ok"
+		if !c.OK {
+			result = "FAIL"
+		}
+		fmt.Printf("%-5s %s: %s\n", result, c.Name, c.Detail)
+	})
 }
 
 func status(ctx context.Context, path string) error {

@@ -92,7 +92,23 @@ func TestFilterForwards(t *testing.T) {
 	r.set(proto.Access{}, prefixes("192.168.5.0/24"))
 	check(true, "unrestricted", tcp(peerA, 1, lan, 22, syn))
 	check(false, "other network", tcp(peerA, 1, out, 22, syn))
-	check(false, "ping", ip(protoICMP, peerA, lan, make([]byte, 8)))
+	echo := func(src, dst netip.Addr) []byte { return ip(protoICMP, src, dst, []byte{8, 0, 0, 0, 0, 0, 0, 0}) }
+	check(true, "ping", echo(peerA, lan))
+	check(false, "ping to another network", echo(peerA, out))
+	check(false, "ping answer", ip(protoICMP, peerA, lan, make([]byte, 8)))
+
+	only := proto.RouteLimit{Network: netip.MustParsePrefix("192.168.5.0/24"), From: []netip.Addr{peerA}}
+	r.set(proto.Access{}, prefixes("192.168.5.0/24"), only)
+	later := tcp(peerB, 1, lan, 22, ack)
+	later[7] = 20 // a later fragment
+	check(true, "chosen device", tcp(peerA, 1, lan, 22, syn))
+	check(true, "ping from the chosen device", echo(peerA, lan))
+	check(false, "device that was not chosen", tcp(peerB, 1, lan, 22, syn))
+	check(false, "its ping", echo(peerB, lan))
+	check(false, "its fragment", later)
+	only.From = nil
+	r.set(proto.Access{}, prefixes("192.168.5.0/24"), only)
+	check(false, "nobody chosen", tcp(peerA, 1, lan, 22, syn))
 
 	r.set(grant(peerA, "all"), prefixes("192.168.5.0/24"))
 	check(false, "a rule for the gateway only", tcp(peerA, 1, lan, 22, syn))
@@ -100,6 +116,9 @@ func TestFilterForwards(t *testing.T) {
 	a.Grants[0].To = netip.MustParsePrefix("192.168.5.10/32")
 	r.set(a, prefixes("192.168.5.0/24"))
 	check(true, "permitted", tcp(peerA, 1, lan, 22, syn))
+	check(true, "ping with a rule", echo(peerA, lan))
+	check(false, "ping without a rule", echo(peerA, lan.Next()))
+	check(false, "ping from another device", echo(peerB, lan))
 	check(false, "other port", tcp(peerA, 1, lan, 23, syn))
 	check(false, "other address", tcp(peerA, 1, lan.Next(), 22, syn))
 	check(false, "other device", tcp(peerB, 1, lan, 22, syn))
