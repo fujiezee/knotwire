@@ -14,16 +14,19 @@ func TestLimiter(t *testing.T) {
 		t.Error("wrong client")
 	}
 	for i := range maxFailures {
-		if l.blocked(a) {
+		if !l.begin(a) {
 			t.Fatalf("blocked after %d", i)
 		}
-		l.failed(a)
 	}
-	if !l.blocked(a) || l.blocked(client("192.0.2.1:1")) {
+	if l.begin(a) || !l.begin(client("192.0.2.1:1")) {
 		t.Error("wrong client blocked")
 	}
+	l.passed(a)
+	if !l.begin(a) || l.begin(a) {
+		t.Error("a passed attempt counts")
+	}
 	clock = clock.Add(failureSpan)
-	if l.blocked(a) {
+	if !l.begin(a) {
 		t.Error("blocked forever")
 	}
 }

@@ -31,6 +31,14 @@ var errNotFound = errors.New("server: not found")
 // ErrExpired means the device keeps its place, but has no access until the owner renews it.
 var ErrExpired = errors.New("this device's access has expired; ask the owner to renew it on the server")
 
+// ErrSuspended is a kind of ErrExpired: the device is a member, but has no access for now.
+var ErrSuspended error = suspended{}
+
+type suspended struct{}
+
+func (suspended) Error() string        { return "this account is suspended; ask the owner of the server" }
+func (suspended) Is(target error) bool { return target == ErrExpired }
+
 type API struct {
 	base   string
 	token  string
@@ -144,6 +152,9 @@ func (a *API) call(ctx context.Context, method, path string, in, out any) error 
 			return fmt.Errorf("%w: %s", ErrRejected, strings.TrimSpace(string(msg)))
 		}
 		if resp.StatusCode == http.StatusForbidden {
+			if strings.Contains(string(msg), "suspended") {
+				return ErrSuspended
+			}
 			return ErrExpired
 		}
 		if resp.StatusCode == http.StatusNotFound {

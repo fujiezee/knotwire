@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "012-homepage",
-  "featureDirectory": ".norm/specs/012-homepage",
-  "branch": "feat/homepage",
+  "feature": "013-hosted-accounts",
+  "featureDirectory": ".norm/specs/013-hosted-accounts",
+  "branch": "feat/hosted-accounts",
   "source": "norm-do"
 }

@@ -25,6 +25,8 @@ const (
 	// MaxPacket is larger than any packet WireGuard produces with our MTU.
 	MaxPacket = 2048
 
+	frameHeader = 2 + 32
+
 	queueLen     = 256
 	keepalive    = 15 * time.Second
 	silence      = 50 * time.Second
@@ -56,10 +58,12 @@ func (l *link) close() {
 	l.once.Do(func() { close(l.done); l.c.Close() })
 }
 
-func (l *link) send(k Key, data []byte) {
+func (l *link) send(k Key, data []byte) bool {
 	select {
 	case l.queue <- packet{k, data}:
+		return true
 	default:
+		return false
 	}
 }
 
@@ -116,8 +120,16 @@ func (l *link) read(f func(Key, []byte)) error {
 	}
 }
 
+// Meter counts what a server sends. Once Over reports true, the server drops packets.
+type Meter interface {
+	Over() bool
+	Add(bytes int)
+}
+
 // Server connects the devices that auth accepts.
 type Server struct {
+	Meter Meter // may be nil
+
 	auth    func(*http.Request) (Key, error)
 	recheck time.Duration
 
@@ -187,8 +199,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mu.RLock()
 		dst := s.links[to]
 		s.mu.RUnlock()
-		if dst != nil {
-			dst.send(key, data)
+		if dst == nil || s.Meter != nil && s.Meter.Over() {
+			return
+		}
+		if dst.send(key, data) && s.Meter != nil {
+			s.Meter.Add(len(data) + frameHeader)
 		}
 	})
 }

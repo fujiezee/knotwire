@@ -104,6 +104,19 @@ The domain must lead to the server, and ports 80 and 443 must be open. The certi
 Let's Encrypt, whose terms you accept with this option. The first account is called `default`.
 With `--site <folder>` the domain shows a homepage of your own, and the admin page moves to `/admin/`.
 
+On this page the account `default` also manages the others. Under Accounts it creates invitation
+links. Each link lets one person choose an account name and password. An account can have limits for
+its devices and for the traffic that the relay carries in a month. When that is used up, only direct
+connections work until the next month. The same is possible with commands:
+
+```bash
+knotwire-server limit --account studio --devices 10 --relay-gb 5    # 0 means no limit
+knotwire-server suspend --account studio                            # until: resume --account studio
+knotwire-server accounts                                            # devices and relayed traffic
+```
+
+Whoever has the password of `default` controls all accounts, so do not share it.
+
 The page can also run on another machine, which needs nothing but a key:
 
 ```bash

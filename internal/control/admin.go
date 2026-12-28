@@ -22,7 +22,7 @@ const (
 )
 
 // NewAdminPassword replaces the account's admin password. It is random, so a plain hash is
-// enough to store, and guessing it is hopeless. Existing sessions end.
+// enough to store. Passwords that people choose go through slowHash. Existing sessions end.
 func (s *Store) NewAdminPassword() (string, error) {
 	password := proto.NewSecret()
 	return password, s.update(func(st *state) error { st.Admin = hash(password); return nil })
@@ -38,7 +38,9 @@ type session struct {
 type admin struct {
 	store   *Store
 	account string
+	meter   *meter
 	probes  *probes
+	router  *router // only for the account that manages the others
 
 	mu       sync.Mutex
 	sessions map[string]session // by hash
@@ -46,11 +48,15 @@ type admin struct {
 
 func (a *admin) signIn(device, password string) (string, error) {
 	var current string
-	if err := a.store.view(func(st *state) error { current = st.Admin; return nil }); err != nil {
+	var suspended bool
+	if err := a.store.view(func(st *state) error { current, suspended = st.Admin, st.Suspended; return nil }); err != nil {
 		return "", err
 	}
-	if current == "" || !sameHash(current, hash(password)) {
+	if !checkPassword(current, password) {
 		return "", errPassword
+	}
+	if suspended {
+		return "", ErrSuspended
 	}
 	id, now := proto.NewSecret(), a.store.now()
 	a.mu.Lock()
@@ -105,7 +111,7 @@ func (a *admin) open(st *state, r *http.Request, device string) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s, ok := a.sessions[hash(r.Header.Get(proto.HeaderSession))]
-	return ok && !a.store.now().After(s.ends) && s.device == device && st.Admin != "" && s.password == st.Admin
+	return ok && !st.Suspended && !a.store.now().After(s.ends) && s.device == device && st.Admin != "" && s.password == st.Admin
 }
 
 func (a *admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -119,8 +125,11 @@ func (a *admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, nil, err)
 		return
 	}
+	if a.owner(w, r, action) {
+		return
+	}
 	if r.Method == http.MethodGet && action == "state" {
-		v, err := a.state(device)
+		v, err := a.stateFor(r, device)
 		reply(w, v, err)
 		return
 	}
@@ -144,6 +153,10 @@ func (a *admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, err.Error(), http.StatusUnauthorized)
 			return
 		}
+		if errors.Is(err, ErrSuspended) {
+			http.Error(w, err.Error(), http.StatusLocked) // forbidden would mean a wrong web key
+			return
+		}
 		reply(w, proto.AdminSession{Session: id}, err)
 		return
 	case "sign-out":
@@ -151,6 +164,18 @@ func (a *admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		delete(a.sessions, hash(r.Header.Get(proto.HeaderSession)))
 		a.mu.Unlock()
 		reply(w, struct{}{}, nil)
+		return
+	case "password":
+		var req proto.AdminPassword
+		if !read(w, r, &req) {
+			return
+		}
+		err := a.store.changePassword(req.Current, req.Password)
+		if errors.Is(err, errPassword) || errors.Is(err, errPasswordLength) {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		reply(w, struct{}{}, err)
 		return
 	case "key":
 		secret, err := a.store.AddJoinKey(joinKeyLife)
@@ -171,8 +196,14 @@ func (a *admin) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	log.Printf("account %s: admin page%s: %s", a.account, by(device), action)
-	v, err := a.state(device)
+	v, err := a.stateFor(r, device)
 	reply(w, v, err)
+}
+
+func (a *admin) stateFor(r *http.Request, device string) (proto.AdminState, error) {
+	v, err := a.state(device)
+	v.Owner = a.router != nil && r.Context().Value(fromWeb{}) != nil
+	return v, err
 }
 
 func by(device string) string {
@@ -258,6 +289,11 @@ func (a *admin) state(self string) (out proto.AdminState, err error) {
 	if err != nil {
 		return out, err
 	}
+	limits, _, err := a.store.Limits()
+	if err != nil {
+		return out, err
+	}
+	out.MaxDevices, out.RelayGB, out.Relayed = limits.Devices, limits.RelayGB, a.meter.bytes()
 	out.Restricted = restricted
 	now := a.store.now()
 	for _, d := range devices {

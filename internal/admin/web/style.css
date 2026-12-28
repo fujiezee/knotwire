@@ -83,3 +83,10 @@ dialog .body p { margin: 0; }
 pre { margin: 0; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 260px; overflow-y: auto; }
 .copy { display: grid; gap: 6px; }
 .copy > div { display: flex; justify-content: space-between; align-items: center; }
+label small { color: var(--soft); font-size: 13px; }
+.title.second { margin-top: 36px; }
+@media (max-width: 480px) {
+  .bar { gap: 6px; }
+  .bar .quiet { padding-inline: 6px; font-size: 14px; }
+  #account { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

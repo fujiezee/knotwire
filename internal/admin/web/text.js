@@ -23,6 +23,18 @@ const texts = {
     turnOn: "Turn on", anyone: "All devices", portsHint: "all, or tcp/22,udp/5000-5010",
     keyValid: "The key works once, within {0} minutes.", install: "1. Install", join: "2. Join and connect",
     unreachable: "Cannot reach Knotwire", noReport: "The device did not report in time.",
+    passwordShort: "Password", createAccount: "Create account", repeat: "Repeat password", changePassword: "Change password",
+    accountHint: "3 to 32 lowercase letters, digits and hyphens", passwordHint: "At least 10 characters",
+    repeatWrong: "The passwords are not the same", currentPassword: "Current password", newPassword: "New password",
+    usage: "{0} devices · {1} relayed this month", usedUp: "The relay has stopped until next month. Direct connections continue.",
+    accounts: "Accounts", relayed: "Relayed this month", active: "Active", suspended: "Suspended", damaged: "Cannot be read",
+    limits: "Limits", suspend: "Suspend", resume: "Resume", resetPassword: "Reset password",
+    suspendTitle: "Suspend {0}?", suspendText: "Its devices lose access within seconds. Nothing is deleted.",
+    resetTitle: "Reset the password of {0}?", resetText: "The current password stops working.", newPasswordOf: "New password of {0}",
+    onlyOnce: "Shown only once.", limitTitle: "Limits of {0}", maxDevices: "Devices (0: no limit)", relayGB: "Relayed GB a month (0: no limit)",
+    invites: "Invitations", createInvite: "Create invitation", note: "Note", unused: "Valid until {0}", usedBy: "Used by {0}",
+    noInvites: "No invitations", inviteLink: "Invitation link", inviteHint: "Works once, within {0} days. Shown only now.",
+    limitText: "{0} devices, {1} a month", noLimit: "no limit", of: "{0} of {1}",
     connected: "Connected to {0} in {1} ms", connectFail: "Cannot connect to {0}: {1}", working: "Checking…",
   },
   zh: {
@@ -48,8 +60,30 @@ const texts = {
     turnOn: "开启", anyone: "所有设备", portsHint: "all，或 tcp/22,udp/5000-5010",
     keyValid: "密钥只能使用一次，{0} 分钟内有效。", install: "1. 安装", join: "2. 加入并连接",
     unreachable: "无法连接 Knotwire", noReport: "该设备未及时返回结果。",
+    passwordShort: "密码", createAccount: "注册账号", repeat: "再次输入密码", changePassword: "修改密码",
+    accountHint: "3–32 个小写字母、数字或连字符", passwordHint: "至少 10 个字符",
+    repeatWrong: "两次输入的密码不一致", currentPassword: "当前密码", newPassword: "新密码",
+    usage: "设备 {0} 台 · 本月中转流量 {1}", usedUp: "中转已停用，下月恢复；直连不受影响。",
+    accounts: "账号管理", relayed: "本月中转流量", active: "正常", suspended: "已停用", damaged: "无法读取",
+    limits: "限额", suspend: "停用", resume: "恢复", resetPassword: "重置密码",
+    suspendTitle: "停用 {0}？", suspendText: "该账号的设备会在几秒内断开，数据不会删除。",
+    resetTitle: "重置 {0} 的密码？", resetText: "当前密码会立即失效。", newPasswordOf: "{0} 的新密码",
+    onlyOnce: "只显示这一次。", limitTitle: "{0} 的限额", maxDevices: "设备数（0 表示不限）", relayGB: "每月中转流量 GB（0 表示不限）",
+    invites: "邀请", createInvite: "生成邀请", note: "备注", unused: "{0} 前有效", usedBy: "已由 {0} 使用",
+    noInvites: "没有邀请", inviteLink: "邀请链接", inviteHint: "只能使用一次，{0} 天内有效。链接只显示这一次。",
+    limitText: "{0} 台设备，每月 {1}", noLimit: "不限", of: "{0} / {1}",
     connected: "已连接 {0}，用时 {1} 毫秒", connectFail: "无法连接 {0}：{1}", working: "正在检查…",
   },
 };
 const lang = navigator.language.toLowerCase().startsWith("zh") ? "zh" : "en";
 const t = (key, ...args) => texts[lang][key].replace(/\{(\d)\}/g, (_, i) => args[i]);
+// What the server says about accounts, in the language of the page.
+const serverTexts = {
+  "this invitation is wrong, used or expired": "邀请无效、已使用或已过期",
+  "this account name is taken": "该账号名已被使用",
+  "an account name has 3 to 32 lowercase letters, digits and hyphens": "账号名须为 3–32 个小写字母、数字或连字符",
+  "a password has at least 10 characters and at most 72 bytes": "密码至少 10 个字符，且不能超过 72 字节",
+  "this account is suspended": "该账号已停用，请联系管理员",
+  "wrong password": "密码不对",
+};
+const say = (message) => (lang === "zh" && serverTexts[message]) || message;

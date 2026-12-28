@@ -14,8 +14,16 @@
   <form id="login-form">
     <h1><img src="icon.svg" alt="" width="28" height="28">Knotwire</h1>
     <label id="login-account" hidden><span data-t="account"></span><input name="account" autocomplete="username" autocapitalize="none" spellcheck="false"></label>
-    <label><span data-t="password"></span><input name="password" type="password" autocomplete="current-password" required></label>
+    <label><span id="password-label" data-t="password"></span><input name="password" type="password" autocomplete="current-password" required></label>
     <button class="primary" data-t="signIn"></button>
+    <p class="error" role="alert"></p>
+  </form>
+  <form id="register-form" hidden>
+    <h1><img src="icon.svg" alt="" width="28" height="28"><span data-t="createAccount"></span></h1>
+    <label><span data-t="account"></span><input name="account" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32" pattern="[a-z0-9]([a-z0-9\-]*[a-z0-9])?"><small data-t="accountHint"></small></label>
+    <label><span data-t="passwordShort"></span><input name="password" type="password" autocomplete="new-password" required minlength="10"><small data-t="passwordHint"></small></label>
+    <label><span data-t="repeat"></span><input name="repeat" type="password" autocomplete="new-password" required></label>
+    <button class="primary" data-t="createAccount"></button>
     <p class="error" role="alert"></p>
   </form>
 </main>
@@ -25,6 +33,7 @@
     <div class="bar">
       <strong><img src="icon.svg" alt="" width="22" height="22">Knotwire</strong>
       <span id="account"></span>
+      <button id="change-password" class="quiet" data-t="changePassword"></button>
       <button id="sign-out" class="quiet" data-t="signOut"></button>
     </div>
     <nav>
@@ -32,12 +41,14 @@
       <a href="#routes" data-t="routes"></a>
       <a href="#rules" data-t="rules"></a>
       <a href="#check" data-t="check"></a>
+      <a href="#accounts" id="accounts-tab" data-t="accounts" hidden></a>
     </nav>
   </header>
   <p id="notice" role="alert" hidden></p>
 
   <section id="devices">
     <div class="title"><h2 data-t="devices"></h2><button id="add" class="primary" data-t="addDevice"></button></div>
+    <p id="usage" class="hint"></p>
     <div class="table"><table>
       <thead><tr><th data-t="name"></th><th data-t="address"></th><th data-t="status"></th><th data-t="access"></th><th></th></tr></thead>
       <tbody id="device-list"></tbody>
@@ -76,6 +87,19 @@
       <button class="primary" data-t="run"></button>
     </form>
     <ol id="steps" aria-live="polite"></ol>
+  </section>
+
+  <section id="accounts">
+    <div class="title"><h2 data-t="accounts"></h2></div>
+    <div class="table"><table>
+      <thead><tr><th data-t="account"></th><th data-t="devices"></th><th data-t="relayed"></th><th data-t="status"></th><th></th></tr></thead>
+      <tbody id="account-list"></tbody>
+    </table></div>
+    <div class="title second"><h2 data-t="invites"></h2><button id="invite" class="primary" data-t="createInvite"></button></div>
+    <div class="table"><table>
+      <thead><tr><th data-t="note"></th><th data-t="limits"></th><th data-t="status"></th><th></th></tr></thead>
+      <tbody id="invite-list"></tbody>
+    </table></div>
   </section>
 </div>
 

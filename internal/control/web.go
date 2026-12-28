@@ -5,7 +5,9 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"io"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -76,6 +78,9 @@ func (b *Web) JoinKey(secret string) (key, server string, err error) {
 // Admin runs an action of the account that the session or the sign-in names.
 func (b *Web) Admin(ctx context.Context, method, action, session string, body []byte) (int, []byte, error) {
 	account, id, _ := strings.Cut(session, ".")
+	if action == "register" {
+		return b.register(ctx, method, body)
+	}
 	signIn := action == "sign-in"
 	if signIn {
 		var req proto.AdminSignIn
@@ -94,6 +99,7 @@ func (b *Web) Admin(ctx context.Context, method, action, session string, body []
 		// The same answers as for an account that exists.
 		text := errSignIn.Error()
 		if signIn {
+			checkPassword("", "") // takes as long, too
 			text = errPassword.Error()
 		}
 		return http.StatusUnauthorized, []byte(text), nil
@@ -115,6 +121,32 @@ func (b *Web) Admin(ctx context.Context, method, action, session string, body []
 		return w.status, b, err
 	}
 	return w.status, w.Bytes(), nil
+}
+
+// register creates an account and signs in to it.
+func (b *Web) register(ctx context.Context, method string, body []byte) (int, []byte, error) {
+	var req proto.AdminRegister
+	if method != http.MethodPost || json.Unmarshal(body, &req) != nil {
+		return http.StatusBadRequest, []byte("invalid request"), nil
+	}
+	err := invites{b.router.dir, time.Now}.register(req.Invite, req.Account, req.Password)
+	status := http.StatusBadRequest
+	switch {
+	case err == nil:
+		log.Printf("account %s registered", req.Account)
+		body, err := json.Marshal(proto.AdminSignIn{Account: req.Account, Password: req.Password})
+		if err != nil {
+			return 0, nil, err
+		}
+		return b.Admin(ctx, method, "sign-in", "", body)
+	case errors.Is(err, errInvite):
+		status = http.StatusUnauthorized
+	case errors.Is(err, errTaken):
+		status = http.StatusConflict
+	case !errors.Is(err, errName) && !errors.Is(err, errPasswordLength):
+		return 0, nil, err
+	}
+	return status, []byte(err.Error()), nil
 }
 
 // answer keeps a response in memory.

@@ -20,6 +20,18 @@ type AdminSignIn struct {
 	Password string `json:"password"`
 }
 
+// AdminRegister creates an account with an invitation.
+type AdminRegister struct {
+	Invite   string `json:"invite"`
+	Account  string `json:"account"`
+	Password string `json:"password"`
+}
+
+type AdminPassword struct {
+	Current  string `json:"current"`
+	Password string `json:"password"`
+}
+
 type AdminSession struct {
 	Session string `json:"session"`
 }
@@ -32,6 +44,11 @@ type AdminState struct {
 	Devices    []AdminDevice `json:"devices"`
 	Routes     []AdminRoute  `json:"routes"`
 	Rules      []AdminRule   `json:"rules"`
+
+	Owner      bool  `json:"owner"`       // may manage other accounts here
+	MaxDevices int   `json:"max_devices"` // 0 means no limit
+	RelayGB    int   `json:"relay_gb"`
+	Relayed    int64 `json:"relayed"` // bytes this month
 }
 
 type AdminDevice struct {
@@ -78,4 +95,51 @@ type AdminChange struct {
 type AdminKey struct {
 	Secret  string `json:"secret"`
 	Minutes int    `json:"minutes"`
+}
+
+// OwnerState lists all accounts of a server, without anything from inside their networks.
+type OwnerState struct {
+	Accounts []OwnerAccount `json:"accounts"`
+	Invites  []OwnerInvite  `json:"invites"`
+}
+
+type OwnerAccount struct {
+	Name       string     `json:"name"`
+	Created    *time.Time `json:"created"`
+	Devices    int        `json:"devices"`
+	Online     int        `json:"online"`
+	MaxDevices int        `json:"max_devices"`
+	Relayed    int64      `json:"relayed"`
+	RelayGB    int        `json:"relay_gb"`
+	Suspended  bool       `json:"suspended"`
+	Damaged    bool       `json:"damaged"` // its file cannot be read
+}
+
+type OwnerInvite struct {
+	ID      string    `json:"id"`
+	Note    string    `json:"note"`
+	Devices int       `json:"devices"`
+	RelayGB int       `json:"relay_gb"`
+	Expires time.Time `json:"expires"`
+	Expired bool      `json:"expired"`
+	Account string    `json:"account"` // who used it
+}
+
+// OwnerChange holds the arguments of all of the owner's actions.
+type OwnerChange struct {
+	Account string `json:"account"`
+	Invite  string `json:"invite"`
+	Note    string `json:"note"`
+	Devices int    `json:"devices"`
+	RelayGB int    `json:"relay_gb"`
+	On      bool   `json:"on"`
+}
+
+type OwnerInvited struct {
+	Secret string `json:"secret"`
+	Days   int    `json:"days"`
+}
+
+type OwnerPassword struct {
+	Password string `json:"password"`
 }

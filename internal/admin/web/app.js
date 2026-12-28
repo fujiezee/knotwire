@@ -1,6 +1,7 @@
 "use strict";
 const $ = (s, root = document) => root.querySelector(s);
-let state = null, accounts = false;
+let state = null, accounts = false, managed = "";
+let invite = new URLSearchParams(location.hash.slice(1)).get("invite");
 
 // el builds elements from text only, so names from the network can never become markup.
 function el(tag, attrs = {}, ...children) {
@@ -22,7 +23,7 @@ async function api(action, body, method = "POST") {
     throw new Error(t("unreachable"));
   }
   if (r.ok) return r.json();
-  const e = new Error((await r.text()).trim());
+  const e = new Error(r.status === 429 ? t("tooMany") : say((await r.text()).trim()));
   e.status = r.status;
   throw e;
 }
@@ -32,7 +33,10 @@ function showLogin(message = "") {
   $("#dialog").close();
   $("#app").hidden = true;
   $("#login").hidden = false;
-  $("#login .error").textContent = message;
+  $("#login-form").hidden = !!invite;
+  $("#register-form").hidden = !invite;
+  $(".error", $("#login-form")).textContent = message;
+  if (invite) return $("[name=account]", $("#register-form")).focus();
   $(accounts ? "[name=account]" : "[name=password]", $("#login")).focus();
 }
 
@@ -49,6 +53,7 @@ function failed(e) {
 async function refresh() {
   try {
     show(await api("state", null, "GET"));
+    if (state.owner && location.hash === "#accounts") showAccounts(await api("accounts", null, "GET"));
     notice();
   } catch (e) {
     failed(e);
@@ -83,6 +88,11 @@ function show(s) {
   if (same) return; // keep focus and selection while nothing changes
   state = s;
   $("#account").textContent = s.account === "default" ? "" : s.account;
+  $("#accounts-tab").hidden = !s.owner;
+  $("#change-password").hidden = !accounts;
+  $("#usage").textContent = t("usage", amount(s.devices.length, s.max_devices), amount(gb(s.relayed), s.relay_gb && s.relay_gb + " GB"))
+    + (usedUp(s) ? " " + t("usedUp") : "");
+  $("#usage").classList.toggle("error", usedUp(s));
 
   fill("#device-list", s.devices.map((d) => {
     const status = d.expired ? el("span", { className: "warn" }, t("expired"))
@@ -120,7 +130,82 @@ function show(s) {
   $("#targets").replaceChildren(...targets.map((v) => el("option", { value: v })));
 }
 
-// ask opens the dialog. submit may throw, which keeps the dialog open with the message.
+const gb = (bytes) => (bytes / 1e9).toLocaleString(lang, { maximumFractionDigits: 2 }) + " GB";
+const amount = (n, limit) => (limit ? t("of", n, limit) : String(n));
+const usedUp = (a) => a.relay_gb > 0 && a.relayed >= a.relay_gb * 1e9;
+
+function showAccounts(o) {
+  const text = JSON.stringify(o);
+  if (text === managed) return;
+  managed = text;
+  fill("#account-list", o.accounts.map((a) => {
+    const [cls, status] = a.damaged ? ["warn", "damaged"] : a.suspended ? ["off", "suspended"] : ["good", "active"];
+    const own = a.name === "default";
+    return el("tr", {}, el("td", {}, a.name), el("td", {}, amount(a.devices, a.max_devices)),
+      el("td", {}, el("span", { className: usedUp(a) ? "warn" : "" }, amount(gb(a.relayed), a.relay_gb && a.relay_gb + " GB"))),
+      el("td", {}, el("span", { className: cls }, t(status))),
+      el("td", {}, ...(own ? [] : [button("limits", () => limit(a)), button("resetPassword", () => reset(a)),
+        a.suspended ? button("resume", () => owner("suspend", { account: a.name, on: false }).catch(failed)) : button("suspend", () => suspend(a), "danger")])));
+  }), "");
+  fill("#invite-list", o.invites.toReversed().map((i) => el("tr", {}, el("td", {}, i.note || "–"),
+    el("td", {}, t("limitText", i.devices || t("noLimit"), i.relay_gb ? i.relay_gb + " GB" : t("noLimit"))),
+    el("td", {}, el("span", { className: i.account ? "good" : i.expired ? "off" : "warn" }, i.account ? t("usedBy", i.account) : i.expired ? t("expired") : t("unused", date(i.expires)))),
+    el("td", {}, button("remove", () => owner("uninvite", { invite: i.id }).catch(failed), "danger")))), t("noInvites"));
+}
+
+async function owner(action, body) {
+  const answer = await api(action, body);
+  showAccounts(await api("accounts", null, "GET"));
+  return answer;
+}
+
+const field = (name, key, attrs) => el("label", {}, el("span", {}, t(key)), el("input", { name, required: true, ...attrs }));
+const limitFields = (devices, relay) => [field("devices", "maxDevices", { type: "number", min: 0, max: 1000000, value: devices }),
+  field("relay", "relayGB", { type: "number", min: 0, max: 1000000, value: relay })];
+const limitsOf = (f) => ({ devices: Number(f.devices.value), relay_gb: Number(f.relay.value) });
+
+function limit(a) {
+  ask({ title: t("limitTitle", a.name), ok: t("save"), body: limitFields(a.max_devices, a.relay_gb),
+    submit: (f) => owner("limit", { account: a.name, ...limitsOf(f) }) });
+}
+
+function suspend(a) {
+  ask({ title: t("suspendTitle", a.name), ok: t("suspend"), danger: true, body: [el("p", {}, t("suspendText"))],
+    submit: () => owner("suspend", { account: a.name, on: true }) });
+}
+
+function reset(a) {
+  ask({ title: t("resetTitle", a.name), ok: t("resetPassword"), danger: true, body: [el("p", {}, t("resetText"))],
+    submit: async () => {
+      const { password } = await owner("reset", { account: a.name });
+      return () => ask({ title: t("newPasswordOf", a.name), ok: t("close"), body: [copyable(t("newPassword"), password), el("p", { className: "hint" }, t("onlyOnce"))] });
+    } });
+}
+
+function createInvite() {
+  ask({ title: t("createInvite"), ok: t("createInvite"),
+    body: [field("note", "note", { maxLength: 100, required: false, autocomplete: "off" }), ...limitFields(10, 5)],
+    submit: async (f) => {
+      const i = await owner("invite", { note: f.note.value, ...limitsOf(f) });
+      const link = location.origin + location.pathname + "#invite=" + i.secret;
+      return () => ask({ title: t("invites"), ok: t("close"), body: [copyable(t("inviteLink"), link), el("p", { className: "hint" }, t("inviteHint", i.days))] });
+    } });
+}
+
+function changePassword() {
+  ask({ title: t("changePassword"), ok: t("save"),
+    body: [field("current", "currentPassword", { type: "password", autocomplete: "current-password" }),
+      field("password", "newPassword", { type: "password", autocomplete: "new-password", minLength: 10 }),
+      field("repeat", "repeat", { type: "password", autocomplete: "new-password" })],
+    submit: async (f) => {
+      if (f.password.value !== f.repeat.value) throw new Error(t("repeatWrong"));
+      await api("password", { current: f.current.value.trim(), password: f.password.value.trim() });
+      showLogin();
+    } });
+}
+
+// ask opens the dialog. submit may throw, which keeps the dialog
+// open with the message, or return what to do once the dialog is closed.
 function ask({ title, body, ok, danger, submit }) {
   const d = $("#dialog"), form = $("form", d), main = $(".actions .primary", d), error = $(".error", d);
   $("h2", d).textContent = title;
@@ -135,8 +220,9 @@ function ask({ title, body, ok, danger, submit }) {
     e.preventDefault();
     main.disabled = true;
     try {
-      await submit(form);
-      d.close();
+      const next = await submit(form);
+      if (d.open) d.close();
+      if (typeof next === "function") next();
     } catch (err) {
       if (err.status === 401) failed(err);
       else error.textContent = err.message;
@@ -227,6 +313,8 @@ async function addDevice() {
 }
 
 $("#add").addEventListener("click", addDevice);
+$("#invite").addEventListener("click", createInvite);
+$("#change-password").addEventListener("click", changePassword);
 $("#sign-out").addEventListener("click", () => api("sign-out").then(() => showLogin(), failed));
 
 $("#login-form").addEventListener("submit", async (e) => {
@@ -238,7 +326,29 @@ $("#login-form").addEventListener("submit", async (e) => {
     f.reset();
     await refresh();
   } catch (err) {
-    $(".error", f).textContent = err.status === 429 ? t("tooMany") : err.message === "wrong password" ? t(accounts ? "wrongAccount" : "wrongPassword") : err.message;
+    $(".error", f).textContent = err.message === say("wrong password") ? t(accounts ? "wrongAccount" : "wrongPassword") : err.message;
+  } finally {
+    $(".primary", f).disabled = false;
+  }
+});
+
+$("#register-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = e.target, error = $(".error", f);
+  error.textContent = "";
+  if (f.password.value !== f.repeat.value) {
+    error.textContent = t("repeatWrong");
+    return;
+  }
+  $(".primary", f).disabled = true;
+  try {
+    await api("register", { invite, account: f.account.value.trim(), password: f.password.value.trim() });
+    invite = null;
+    f.reset();
+    location.hash = "#devices";
+    await refresh();
+  } catch (err) {
+    error.textContent = err.message;
   } finally {
     $(".primary", f).disabled = false;
   }
@@ -291,7 +401,7 @@ $("#check-form").addEventListener("submit", async (e) => {
 });
 
 function tab() {
-  const now = ["devices", "routes", "rules", "check"].find((n) => "#" + n === location.hash) || "devices";
+  const now = ["devices", "routes", "rules", "check", "accounts"].find((n) => "#" + n === location.hash) || "devices";
   for (const s of document.querySelectorAll("#app > section")) s.hidden = s.id !== now;
   for (const a of document.querySelectorAll("nav a")) {
     if (a.hash === "#" + now) a.setAttribute("aria-current", "page");
@@ -299,7 +409,16 @@ function tab() {
   }
   scrollTo(0, 0);
 }
-addEventListener("hashchange", tab);
+addEventListener("hashchange", () => {
+  const opened = new URLSearchParams(location.hash.slice(1)).get("invite");
+  if (opened && accounts) {
+    invite = opened;
+    showLogin();
+    return;
+  }
+  tab();
+  if (state && location.hash === "#accounts") refresh();
+});
 
 document.documentElement.lang = lang;
 for (const e of document.querySelectorAll("[data-t]")) e.textContent = t(e.dataset.t);
@@ -309,5 +428,7 @@ api("page", null, "GET").then((p) => {
   accounts = p.accounts;
   $("#login-account").hidden = !accounts;
   $("[name=account]").required = accounts;
-}, () => {}).then(refresh);
+  if (accounts) $("#password-label").textContent = t("passwordShort");
+  else invite = null; // only the public page creates accounts
+}, () => {}).then(() => (invite ? showLogin() : refresh()));
 setInterval(() => { if (state && !document.hidden && !$("#dialog").open) refresh(); }, 5000);
