@@ -7,4 +7,4 @@
 - [x] Page: registration, usage, password, accounts
 - [x] Browser check, load test
 - [x] README and design
-- [ ] Released and live, daily backup running, checked with a temporary account
+- [x] Released and live, daily backup running, checked with a temporary account

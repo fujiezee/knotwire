@@ -166,7 +166,8 @@ cmp "$WORK/got" "$WORK/www/file" || fail "download damaged"
 
 echo "== Access rules"
 rules() { "$BIN/knotwire-server" "$1" --data "$WORK/server" "${@:2}" >/dev/null; }
-from_a() { ip netns exec kw-dev-a curl -sf -m 2 -o "$WORK/got" "http://10.77.0.2:$1/file"; }
+from_a() { ip netns exec kw-dev-a curl -sf -m 10 -o "$WORK/got" "http://10.77.0.2:$1/file"; }
+open_a() { ip netns exec kw-dev-a curl -sfI -m 2 -o /dev/null "http://10.77.0.2:$1/file"; }
 from_b() { ip netns exec kw-dev-b curl -sf -m 2 -o /dev/null http://10.77.0.1/; }
 not() { ! "$@"; }
 head -c 3000000 /dev/urandom >"$WORK/www/file"
@@ -176,13 +177,13 @@ wait_for 10 "port 81" from_a 81
 wait_for 10 "access both ways" from_b
 rules allow a b tcp/80
 rules restrict on
-wait_for 15 "port 81 to be blocked" not from_a 81
+wait_for 15 "port 81 to be blocked" not open_a 81
 from_a 80 && cmp "$WORK/got" "$WORK/www/file" || fail "the rule does not let port 80 through"
 $ping_b >/dev/null || fail "ping in the permitted direction"
 if from_b; then fail "the rule works in both directions"; fi
 if ip netns exec kw-dev-b ping -c 1 -W 2 10.77.0.1 >/dev/null; then fail "ping in the other direction"; fi
 rules disallow 1
-wait_for 15 "port 80 to be blocked" not from_a 80
+wait_for 15 "port 80 to be blocked" not open_a 80
 
 echo "== A network behind a device"
 # kw-lan is behind dev-b, has no route to the tunnel, and only answers its own network.
@@ -209,6 +210,8 @@ sys.exit(s.recv(9000) != b)
 EOF
 ip netns exec kw-lan python3 "$WORK/udp.py" serve &
 lan() { ip netns exec kw-dev-a curl -sf -m "${1:-3}" -o "$WORK/got" http://192.168.50.10/file; }
+# Asks only for the headers, so a slow machine does not look like a blocked connection.
+lan_open() { ip netns exec kw-dev-a curl -sfI -m 3 -o /dev/null http://192.168.50.10/file; }
 device() { "$BIN/knotwire" "$2" --state "$WORK/$1/device.json" "${@:3}" >/dev/null 2>&1 || true; }
 approved() { "$BIN/knotwire-server" approve --data "$WORK/server" b 192.168.50.0/24; }
 routed() { ip -n kw-dev-a route show 192.168.50.0/24 | grep -q knotwire0; }
@@ -237,7 +240,7 @@ ip netns exec kw-dev-a "$BIN/knotwire" join --state "$WORK/c/device.json" --serv
 "$BIN/knotwire-server" approve --data "$WORK/server" b 192.168.50.0/24 --for c | grep -qE "b +c +approved" || fail "the list of devices is not shown"
 wait_for 15 "the network to close for a" not routed
 ip -n kw-dev-a route add 192.168.50.0/24 dev knotwire0 # what a modified client could do
-not lan || fail "the network is open to a device that is not on the list"
+not lan_open || fail "the network is open to a device that is not on the list"
 ip -n kw-dev-a route del 192.168.50.0/24 dev knotwire0
 explains 192.168.50.10:80 "^FAIL +network: no network"
 "$BIN/knotwire-server" approve --data "$WORK/server" b 192.168.50.0/24 --for c,a >/dev/null
@@ -245,7 +248,7 @@ wait_for 15 "the network to open for a" lan 10
 
 rules allow a 192.168.50.10/32 udp/7
 rules restrict on
-wait_for 15 "the web server to be blocked" not lan
+wait_for 15 "the web server to be blocked" not lan_open
 ip netns exec kw-dev-a python3 "$WORK/udp.py" ask 1 || fail "the rule does not let UDP through"
 lan_ping 192.168.50.10 >/dev/null || fail "ping to an address with a rule"
 lan_ping 192.168.50.1 >/dev/null && fail "ping to an address without a rule"
