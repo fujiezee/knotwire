@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "feature": "013-hosted-accounts",
-  "featureDirectory": ".norm/specs/013-hosted-accounts",
-  "branch": "feat/hosted-accounts",
+  "feature": "014-security-review",
+  "featureDirectory": ".norm/specs/014-security-review",
+  "branch": "fix/security-review",
   "source": "norm-do"
 }
