@@ -77,6 +77,9 @@ type peer struct {
 	searchFrom time.Time // start of the current burst
 	lastSearch time.Time
 	lastCheck  time.Time
+
+	initiated time.Time // when this device last sent a handshake that is not answered yet
+	held      []byte    // the peer's handshake, while it waits
 }
 
 // Transport implements conn.Bind.
@@ -112,12 +115,7 @@ func New(private *ecdh.PrivateKey, cfg Config) *Transport {
 	}
 	t.ctx, t.stop = context.WithCancel(context.Background())
 	if cfg.DialRelay != nil {
-		t.relay = relay.NewClient(cfg.DialRelay, func(from Key, data []byte) {
-			select {
-			case t.relayed <- relayPacket{from, data}:
-			default:
-			}
-		})
+		t.relay = relay.NewClient(cfg.DialRelay, t.fromRelay)
 	}
 	return t
 }
@@ -518,6 +516,11 @@ func (t *Transport) Send(bufs [][]byte, to conn.Endpoint) error {
 	e, ok := to.(*endpoint)
 	if !ok {
 		return t.udp.Send(bufs, to) // a reply to the address a packet came from
+	}
+	for _, b := range bufs {
+		if isInitiation(b) {
+			t.started(e.key)
+		}
 	}
 	t.mu.RLock()
 	var direct conn.Endpoint

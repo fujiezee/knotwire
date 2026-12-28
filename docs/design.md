@@ -38,6 +38,10 @@ public key. It can see who talks to whom and how much, but not the contents.
 
 Two devices that are both behind symmetric NATs always use the relay.
 
+Two devices that start a WireGuard handshake at the same moment cancel each other's, and can keep doing
+so when the relay is slow. The device with the larger key therefore holds the other's handshake back
+for up to 1.5 seconds while it waits for the answer to its own.
+
 ## Trust model
 
 A join key contains a one-time secret and the fingerprint of the server's TLS certificate. The
